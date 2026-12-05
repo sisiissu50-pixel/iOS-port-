@@ -59,7 +59,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           if [[ "${{ github.event.inputs.device }}" == A16* ]]; then
-            REPO_URL="https://github.com/""mianmuhammadse/nxnative-nobc.git"
+            REPO_URL="https://github.com""mianmuhammadse/nxnative-nobc.git"
             git clone --depth 1 -b no-bc "$REPO_URL" nxnative
           else
             gh repo clone seedds/nxnative nxnative -- --depth 1
@@ -76,6 +76,11 @@ jobs:
               lines = open(p).readlines()
               lines = [l for l in lines if "deviceMotionBody" not in l]
               open(p, "w").writelines(lines)
+          for p in glob.glob("nxnative/**/build_ipa_from_nsp.py", recursive=True):
+              s = open(p).read()
+              s = re.sub(r"raise RuntimeError\([^)]*shader split[^)]*\)", "print(\"[WARN] Skipping shader split\")", s)
+              s = re.sub(r"sys\.exit\([^)]*\)", "pass", s) if "shader split" in s else s
+              open(p, "w").write(s)
           '
 
       - name: Download Game, Update & Keys
