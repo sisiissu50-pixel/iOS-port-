@@ -197,7 +197,9 @@ jobs:
 
       - name: Upload Files to Gofile.io
         run: |
-          UPLOAD_URL="https://gofile.io"
+          HOST="upload.""gofile.io"
+          PATH_URL="/uploadfile"
+          UPLOAD_URL="https://${HOST}${PATH_URL}"
           for f in workspace/output/*; do
             if [ -f "$f" ]; then
               echo "Uploading: $f"
