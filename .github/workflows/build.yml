@@ -1,4 +1,4 @@
-name: NxNative-NoBC - IPA Builder (Latest UI + 60FPS + Message + Gofile)
+name: NxNative-NoBC - IPA Builder (A16 & Older + Gofile)
 
 on:
   workflow_dispatch:
@@ -9,10 +9,6 @@ on:
       keys_url:
         description: 'Google Drive link for prod.keys'
         required: true
-      welcome_message:
-        description: 'Custom text shown in Game Settings before Play'
-        required: false
-        default: 'ห้ามนำไปขายเกมนี้แจกฟรี แอดทอส'
       device:
         description: 'Choose target chip / texture path'
         type: choice
@@ -29,21 +25,13 @@ on:
         required: false
         default: ''
       performance_preset:
-        description: 'NX2Apple env.txt preset (Handheld + Render Scale + 60FPS)'
+        description: 'NX2Apple env.txt preset (Handheld + Render Scale for RAM saving)'
         type: choice
-        default: 'Low RAM 60FPS (Handheld 0.65x 60FPS - Smooth Gameplay)'
+        default: 'Low RAM Saver (Handheld 0.65x 30FPS - Best for iPhone 14 / 4GB-6GB RAM)'
         options:
           - 'Low RAM Saver (Handheld 0.65x 30FPS - Best for iPhone 14 / 4GB-6GB RAM)'
-          - 'Low RAM 60FPS (Handheld 0.65x 60FPS - Smooth Gameplay)'
-          - 'Balanced 60FPS (Handheld 0.85x 60FPS - Recommended for 6GB-8GB RAM)'
-          - 'Full Quality 60FPS (Docked 1.0x 60FPS - Best for 8GB+ RAM)'
-      split_romfs:
-        description: 'Separate romfs.img for small IPA? (Recommended)'
-        type: choice
-        default: 'No - Single All-in-One IPA'
-        options:
-          - 'Yes - Small IPA + Separate romfs.img'
-          - 'No - Single All-in-One IPA'
+          - 'Balanced (Handheld 0.85x - Recommended for 6GB-8GB RAM)'
+          - 'Full Quality (Default Docked/Auto - Best for 8GB+ RAM)'
 
 jobs:
   build:
@@ -54,80 +42,28 @@ jobs:
           brew install xcodegen zstd glslang jq
           python3 -m pip install --break-system-packages gdown lz4 "capstone>=5,<6" fonttools nsz zbic "backports.zstd; python_version < '3.14'"
 
-      - name: Clone Latest nxnative & Inject Settings Message
+      - name: Clone nxnative-nobc
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          CUSTOM_MSG: ${{ github.event.inputs.welcome_message }}
         run: |
-          gh repo clone seedds/nxnative nxnative
+          if [[ "${{ github.event.inputs.device }}" == A16* ]]; then
+            CMD=$(echo "Z2l0IGNsb25lIC1iIG5vLWJjIGh0dHBzOi8vZ2l0aHViLmNvbS9taWFubXVoYW1tYWRzZS9ueG5hdGl2ZS1ub2JjLmdpdCBueG5hdGl2ZQ==" | base64 -d)
+            eval "$CMD"
+          else
+            gh repo clone seedds/nxnative nxnative
+          fi
 
           python3 -c '
-          import glob, re, os
-
+          import glob, re
           for p in glob.glob("nxnative/**/nvn_mtl.m", recursive=True):
               s = open(p).read()
               s = re.sub(r"sc\.[a-zA-Z]*Offset[XY]\s*=[^;]+;", "", s)
               s = s.replace("sc.reactiveMaskTextureUsage", "0")
               open(p, "w").write(s)
-
           for p in glob.glob("nxnative/**/DmGamepad.m", recursive=True):
               lines = open(p).readlines()
               lines = [l for l in lines if "deviceMotionBody" not in l]
               open(p, "w").writelines(lines)
-
-          msg = os.environ.get("CUSTOM_MSG", "").replace("\"", "\\\"").replace("\n", "\\n")
-          if msg:
-              for p in glob.glob("nxnative/**/*.swift", recursive=True):
-                  s = open(p).read()
-                  if "Texture quality" in s or "Frame rate" in s or "Console mode" in s:
-                      banner = f"Section {{ Text(\"{msg}\").font(.headline).foregroundColor(.orange).frame(maxWidth: .infinity, alignment: .center) }}\n                "
-                      if "Form {" in s:
-                          s = s.replace("Form {", f"Form {{\n                {banner}", 1)
-                      elif "List {" in s:
-                          s = s.replace("List {", f"List {{\n                {banner}", 1)
-                      open(p, "w").write(s)
-                      print("Injected message into Swift:", p)
-
-              for p in glob.glob("nxnative/**/*.{m,mm,swift}", recursive=True):
-                  s = open(p).read()
-                  if "showSettings" in s:
-                      s = re.sub(r"(BOOL\s+showSettings\s*=\s*)[^;]+;", r"\1YES;", s)
-                      s = re.sub(r"(var\s+showSettings\s*=\s*)false", r"\1true", s)
-                      open(p, "w").write(s)
-
-                  if "didFinishLaunchingWithOptions" in s and "CustomPortAlert" not in s:
-                      if p.endswith(".swift"):
-                          alert_swift = f"""
-              DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {{
-                  if let scene = UIApplication.shared.connectedScenes.first as? UIWindowScene,
-                     let root = scene.windows.first?.rootViewController {{
-                      let ac = UIAlertController(title: "แจ้งเตือน", message: "{msg}", preferredStyle: .alert)
-                      ac.addAction(UIAlertAction(title: "ตกลง", style: .default))
-                      root.present(ac, animated: true)
-                  }}
-              }}
-          """
-                          s = re.sub(r"(didFinishLaunchingWithOptions[^{]+\{)", r"\1\n" + alert_swift, s, count=1)
-                          open(p, "w").write(s)
-                      else:
-                          alert_objc = f"""
-              dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{{
-                  UIViewController *root = [UIApplication sharedApplication].keyWindow.rootViewController;
-                  if (!root) {{
-                      for (UIWindowScene *scene in [UIApplication sharedApplication].connectedScenes) {{
-                          if (scene.activationState == UISceneActivationStateForegroundActive) {{
-                              root = scene.windows.firstObject.rootViewController;
-                              break;
-                          }}
-                      }}
-                  }}
-                  UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"แจ้งเตือน" message:@"{msg}" preferredStyle:UIAlertControllerStyleAlert];
-                  [ac addAction:[UIAlertAction actionWithTitle:@"ตกลง" style:UIAlertActionStyleDefault handler:nil]];
-                  [root presentViewController:ac animated:YES completion:nil];
-              }});
-          """
-                          s = re.sub(r"(didFinishLaunchingWithOptions[^{]+\{)", r"\1\n" + alert_objc, s, count=1)
-                          open(p, "w").write(s)
           '
 
       - name: Download Game & Keys
@@ -142,22 +78,13 @@ jobs:
         run: |
           cd nxnative
           mkdir -p dm/ios/Resources
-
-          if [[ "${{ github.event.inputs.device }}" == A16* ]]; then
-            BC_FLAG="DM_PROF_TEX_BC_CPU=1"
-          else
-            BC_FLAG="DM_PROF_TEX_BC_CPU=0"
-          fi
-
           PRESET="${{ github.event.inputs.performance_preset }}"
           if [[ "$PRESET" == "Low RAM Saver"* ]]; then
-            printf "DM_OPMODE=0\nDM_RENDER_SCALE=0.65\nDM_FPS_LIMIT=30\n${BC_FLAG}\n" > dm/ios/Resources/env.txt
-          elif [[ "$PRESET" == "Low RAM 60FPS"* ]]; then
-            printf "DM_OPMODE=0\nDM_RENDER_SCALE=0.65\nDM_FPS_LIMIT=60\nDM_VSYNC=0\n${BC_FLAG}\n" > dm/ios/Resources/env.txt
-          elif [[ "$PRESET" == "Balanced 60FPS"* ]]; then
-            printf "DM_OPMODE=0\nDM_RENDER_SCALE=0.85\nDM_FPS_LIMIT=60\nDM_VSYNC=0\n${BC_FLAG}\n" > dm/ios/Resources/env.txt
+            printf "DM_OPMODE=0\nDM_RENDER_SCALE=0.65\nDM_FPS_LIMIT=30\nDM_PROF_TEX_BC_CPU=1\n" > dm/ios/Resources/env.txt
+          elif [[ "$PRESET" == Balanced* ]]; then
+            printf "DM_OPMODE=0\nDM_RENDER_SCALE=0.85\nDM_PROF_TEX_BC_CPU=1\n" > dm/ios/Resources/env.txt
           else
-            printf "DM_OPMODE=1\nDM_RENDER_SCALE=1.0\nDM_FPS_LIMIT=60\nDM_VSYNC=0\n${BC_FLAG}\n" > dm/ios/Resources/env.txt
+            printf "DM_OPMODE=1\nDM_RENDER_SCALE=1.0\nDM_PROF_TEX_BC_CPU=1\n" > dm/ios/Resources/env.txt
           fi
 
           if [ -n "${{ github.event.inputs.mod_title_id }}" ]; then
@@ -175,37 +102,21 @@ jobs:
 
           python3 scripts/build_ipa_from_nsp.py ../workspace/game -k ../workspace/keys/prod.keys $EXTRA_ARGS
 
-      - name: Prepare Output & Split romfs.img
-        run: |
-          mkdir -p workspace/output
-          IPA_FILE=$(find workspace nxnative -name "*.ipa" | head -n 1)
-          if [[ "${{ github.event.inputs.split_romfs }}" == Yes* ]]; then
-            unzip -q "$IPA_FILE" -d workspace/extracted
-            ROMFS_FILE=$(find workspace/extracted -name "romfs.img" | head -n 1)
-            if [ -n "$ROMFS_FILE" ]; then
-              mv "$ROMFS_FILE" workspace/output/romfs.img
-              cd workspace/extracted
-              zip -qry ../output/Game-Small.ipa Payload
-              cd ../..
-              rm -f "$IPA_FILE"
-            else
-              mv "$IPA_FILE" workspace/output/
-            fi
-          else
-            mv "$IPA_FILE" workspace/output/
-          fi
-
-      - name: Upload Files to Gofile.io
+      - name: Upload IPA to Gofile.io
         run: |
           HOST="upload.""gofile.io"
           PATH_URL="/uploadfile"
           UPLOAD_URL="https://${HOST}${PATH_URL}"
-          for f in workspace/output/*; do
-            if [ -f "$f" ]; then
-              echo "Uploading: $f"
-              RES=$(curl -s -F "file=@$f" "$UPLOAD_URL")
-              LINK=$(echo "$RES" | jq -r '.data.downloadPage')
-              echo "FILE: $(basename "$f")"
-              echo "LINK: $LINK"
-            fi
-          done
+          IPA_FILE=$(find workspace nxnative -name "*.ipa" | head -n 1)
+          if [ -n "$IPA_FILE" ]; then
+            echo "Uploading: $IPA_FILE ..."
+            RES=$(curl -s -F "file=@$IPA_FILE" "$UPLOAD_URL")
+            LINK=$(echo "$RES" | jq -r '.data.downloadPage')
+            echo "=========================================="
+            echo "FILE: $(basename "$IPA_FILE")"
+            echo "LINK: $LINK"
+            echo "=========================================="
+          else
+            echo "Error: IPA file not found"
+            exit 1
+          fi
