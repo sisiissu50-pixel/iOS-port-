@@ -1,15 +1,11 @@
-name: NxNative-NoBC - IPA Builder (Latest Upstream + Gofile)
+name: NxNative-NoBC - IPA Builder (A16 & Older + Split IPA + Gofile)
 
 on:
   workflow_dispatch:
     inputs:
       game_url:
-        description: 'Google Drive link for Base Game (.nsp / .xci / .nsz / .zip)'
+        description: 'Google Drive link for game (.nsp / .xci / .zip)'
         required: true
-      update_url:
-        description: 'Optional: Google Drive link for Game Update / DLC (.nsp / .zip)'
-        required: false
-        default: ''
       keys_url:
         description: 'Google Drive link for prod.keys'
         required: true
@@ -29,18 +25,17 @@ on:
         required: false
         default: ''
       performance_preset:
-        description: 'NX2Apple env.txt preset (Handheld + Render Scale)'
+        description: 'NX2Apple env.txt preset (Handheld + Render Scale for RAM saving)'
         type: choice
         default: 'Low RAM Saver (Handheld 0.65x 30FPS - Best for iPhone 14 / 4GB-6GB RAM)'
         options:
           - 'Low RAM Saver (Handheld 0.65x 30FPS - Best for iPhone 14 / 4GB-6GB RAM)'
-          - 'Low RAM 60FPS (Handheld 0.65x 60FPS - Smooth Gameplay)'
-          - 'Balanced 60FPS (Handheld 0.85x 60FPS - Recommended for 6GB-8GB RAM)'
-          - 'Full Quality 60FPS (Docked 1.0x 60FPS - Best for 8GB+ RAM)'
+          - 'Balanced (Handheld 0.85x - Recommended for 6GB-8GB RAM)'
+          - 'Full Quality (Default Docked/Auto - Best for 8GB+ RAM)'
       split_romfs:
-        description: 'Separate romfs.img for small IPA? (Recommended for large games)'
+        description: 'Separate romfs.img for small IPA? (Recommended)'
         type: choice
-        default: 'No - Single All-in-One IPA'
+        default: 'Yes - Small IPA + Separate romfs.img'
         options:
           - 'Yes - Small IPA + Separate romfs.img'
           - 'No - Single All-in-One IPA'
@@ -54,7 +49,7 @@ jobs:
           brew install xcodegen zstd glslang jq
           python3 -m pip install --break-system-packages gdown lz4 "capstone>=5,<6" fonttools nsz zbic "backports.zstd; python_version < '3.14'"
 
-      - name: Clone Latest nxnative / nxnative-nobc
+      - name: Clone nxnative-nobc
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -62,7 +57,7 @@ jobs:
             CMD=$(echo "Z2l0IGNsb25lIC1iIG5vLWJjIGh0dHBzOi8vZ2l0aHViLmNvbS9taWFubXVoYW1tYWRzZS9ueG5hdGl2ZS1ub2JjLmdpdCBueG5hdGl2ZQ==" | base64 -d)
             eval "$CMD"
           else
-            gh repo clone seedds/nxnative nxnative -- --depth 1
+            gh repo clone seedds/nxnative nxnative
           fi
 
           python3 -c '
@@ -76,27 +71,15 @@ jobs:
               lines = open(p).readlines()
               lines = [l for l in lines if "deviceMotionBody" not in l]
               open(p, "w").writelines(lines)
-          for p in glob.glob("nxnative/**/build_ipa_from_nsp.py", recursive=True):
-              s = open(p).read()
-              s = re.sub(r"raise RuntimeError\([^)]*shader split[^)]*\)", "print(\"[WARN] Skipping shader split\")", s)
-              s = re.sub(r"sys\.exit\([^)]*\)", "pass", s) if "shader split" in s else s
-              open(p, "w").write(s)
           '
 
-      - name: Download Game, Update & Keys
+      - name: Download Game & Keys
         run: |
           mkdir -p workspace/keys workspace/game
           gdown "${{ github.event.inputs.keys_url }}" -O workspace/keys/prod.keys
-
           cd workspace/game
           gdown "${{ github.event.inputs.game_url }}"
-
-          if [ -n "${{ github.event.inputs.update_url }}" ]; then
-            gdown "${{ github.event.inputs.update_url }}"
-          fi
-
           for f in *.zip; do [ -f "$f" ] && unzip -o "$f" && rm "$f" || true; done
-          ls -lh
 
       - name: Configure Preset & Build IPA
         run: |
@@ -105,12 +88,10 @@ jobs:
           PRESET="${{ github.event.inputs.performance_preset }}"
           if [[ "$PRESET" == "Low RAM Saver"* ]]; then
             printf "DM_OPMODE=0\nDM_RENDER_SCALE=0.65\nDM_FPS_LIMIT=30\nDM_PROF_TEX_BC_CPU=1\n" > dm/ios/Resources/env.txt
-          elif [[ "$PRESET" == "Low RAM 60FPS"* ]]; then
-            printf "DM_OPMODE=0\nDM_RENDER_SCALE=0.65\nDM_FPS_LIMIT=60\nDM_VSYNC=0\nDM_PROF_TEX_BC_CPU=1\n" > dm/ios/Resources/env.txt
-          elif [[ "$PRESET" == "Balanced 60FPS"* ]]; then
-            printf "DM_OPMODE=0\nDM_RENDER_SCALE=0.85\nDM_FPS_LIMIT=60\nDM_VSYNC=0\nDM_PROF_TEX_BC_CPU=1\n" > dm/ios/Resources/env.txt
+          elif [[ "$PRESET" == Balanced* ]]; then
+            printf "DM_OPMODE=0\nDM_RENDER_SCALE=0.85\nDM_PROF_TEX_BC_CPU=1\n" > dm/ios/Resources/env.txt
           else
-            printf "DM_OPMODE=1\nDM_RENDER_SCALE=1.0\nDM_FPS_LIMIT=60\nDM_VSYNC=0\nDM_PROF_TEX_BC_CPU=1\n" > dm/ios/Resources/env.txt
+            printf "DM_OPMODE=1\nDM_RENDER_SCALE=1.0\nDM_PROF_TEX_BC_CPU=1\n" > dm/ios/Resources/env.txt
           fi
 
           if [ -n "${{ github.event.inputs.mod_title_id }}" ]; then
@@ -128,7 +109,7 @@ jobs:
 
           python3 scripts/build_ipa_from_nsp.py ../workspace/game -k ../workspace/keys/prod.keys $EXTRA_ARGS
 
-      - name: Prepare Output & Upload to Gofile.io
+      - name: Split romfs.img & Upload to Gofile.io
         run: |
           mkdir -p workspace/output
           IPA_FILE=$(find workspace nxnative -name "*.ipa" | head -n 1)
