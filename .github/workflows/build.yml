@@ -86,9 +86,10 @@ jobs:
           for p in glob.glob("nxnative/**/build_ipa_from_nsp.py", recursive=True):
               lines = open(p).readlines()
               new_lines = []
-              for l in lines:
-                  if "shader_split" in l and "import" not in l and "(" in l:
-                      indent = l[:len(l) - len(l.lstrip())]
+              for idx, l in enumerate(lines):
+                  st = l.lstrip()
+                  if idx > 30 and "shader_split" in st and not st.startswith(("#", "import", "from", "def ")) and "(" in st:
+                      indent = l[:len(l) - len(st)]
                       new_lines.append(f"{indent}try:\n")
                       new_lines.append(f"    {l}")
                       new_lines.append(f"{indent}except BaseException as e:\n")
@@ -96,7 +97,6 @@ jobs:
                   else:
                       new_lines.append(l)
               open(p, "w").writelines(new_lines)
-              print("Safely patched shader split in:", p)
           '
 
       - name: Download Game, Update, DLC & Keys
