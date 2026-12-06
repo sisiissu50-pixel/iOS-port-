@@ -84,11 +84,19 @@ jobs:
               lines = [l for l in lines if "deviceMotionBody" not in l]
               open(p, "w").writelines(lines)
           for p in glob.glob("nxnative/**/build_ipa_from_nsp.py", recursive=True):
-              s = open(p).read()
-              # สั่งข้ามขั้นตอน shader split ทั้งบล็อกหากเกิด Error (รองรับเกม Unreal Engine)
-              s = re.sub(r"(\n\s*)(.*shader_split\.py[^\n]*)", r"\1try:\n\1    \2\n\1except Exception as e:\n\1    print(\"[WARN] Skipped shader split:\", e)", s)
-              open(p, "w").write(s)
-              print("Patched build_ipa_from_nsp.py to skip failed shader split")
+              lines = open(p).readlines()
+              new_lines = []
+              for l in lines:
+                  if "shader_split" in l and "import" not in l and "(" in l:
+                      indent = l[:len(l) - len(l.lstrip())]
+                      new_lines.append(f"{indent}try:\n")
+                      new_lines.append(f"    {l}")
+                      new_lines.append(f"{indent}except BaseException as e:\n")
+                      new_lines.append(f"{indent}    print(\"[WARN] Skipped shader split:\", e)\n")
+                  else:
+                      new_lines.append(l)
+              open(p, "w").writelines(new_lines)
+              print("Safely patched shader split in:", p)
           '
 
       - name: Download Game, Update, DLC & Keys
