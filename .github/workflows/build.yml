@@ -83,12 +83,12 @@ jobs:
               lines = open(p).readlines()
               lines = [l for l in lines if "deviceMotionBody" not in l]
               open(p, "w").writelines(lines)
-          for p in glob.glob("nxnative/**/*.py", recursive=True):
+          for p in glob.glob("nxnative/**/build_ipa_from_nsp.py", recursive=True):
               s = open(p).read()
-              if "shader_split" in p or "no shaders in main" in s:
-                  s = re.sub(r"\b(die|sys\.exit)\s*\(", "print(\"SKIP_SHADER_ERROR:\", ", s)
-                  open(p, "w").write(s)
-                  print("Patched shader split error handler in:", p)
+              # สั่งข้ามขั้นตอน shader split ทั้งบล็อกหากเกิด Error (รองรับเกม Unreal Engine)
+              s = re.sub(r"(\n\s*)(.*shader_split\.py[^\n]*)", r"\1try:\n\1    \2\n\1except Exception as e:\n\1    print(\"[WARN] Skipped shader split:\", e)", s)
+              open(p, "w").write(s)
+              print("Patched build_ipa_from_nsp.py to skip failed shader split")
           '
 
       - name: Download Game, Update, DLC & Keys
