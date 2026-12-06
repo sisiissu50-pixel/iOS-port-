@@ -1,20 +1,28 @@
-name: NxNative-NoBC - IPA Builder (A16 & Older + Split IPA + Gofile)
+name: NxNative-NoBC - IPA Builder (A16 & Older + Update/DLC + Split IPA + Gofile)
 
 on:
   workflow_dispatch:
     inputs:
       game_url:
-        description: 'Google Drive link for game (.nsp / .xci / .zip)'
+        description: 'Google Drive link for Base Game (.nsp / .xci / .zip)'
         required: true
+      update_url:
+        description: 'Optional: Google Drive link for Game Update (.nsp / .zip)'
+        required: false
+        default: ''
+      dlc_url:
+        description: 'Optional: Google Drive link for DLC (.nsp / .zip)'
+        required: false
+        default: ''
       keys_url:
         description: 'Google Drive link for prod.keys'
         required: true
       device:
         description: 'Choose target chip / texture path'
         type: choice
-        default: 'A16 / A15 (iPhone 14) or older (no-bc)'
+        default: 'A16 / A15 / A14 / A13 or older (no-bc)'
         options:
-          - 'A16 / A15 (iPhone 14) or older (no-bc)'
+          - 'A16 / A15 / A14 / A13 or older (no-bc)'
           - 'A17 Pro / M3 or newer (Native)'
       profile_id:
         description: 'Optional nxnative profile ID override (leave blank for auto-detect)'
@@ -27,9 +35,9 @@ on:
       performance_preset:
         description: 'NX2Apple env.txt preset (Handheld + Render Scale for RAM saving)'
         type: choice
-        default: 'Low RAM Saver (Handheld 0.65x 30FPS - Best for iPhone 14 / 4GB-6GB RAM)'
+        default: 'Low RAM Saver (Handheld 0.65x 30FPS - Best for iPhone 14 / 13 / 12)'
         options:
-          - 'Low RAM Saver (Handheld 0.65x 30FPS - Best for iPhone 14 / 4GB-6GB RAM)'
+          - 'Low RAM Saver (Handheld 0.65x 30FPS - Best for iPhone 14 / 13 / 12)'
           - 'Balanced (Handheld 0.85x - Recommended for 6GB-8GB RAM)'
           - 'Full Quality (Default Docked/Auto - Best for 8GB+ RAM)'
       split_romfs:
@@ -73,25 +81,43 @@ jobs:
               open(p, "w").writelines(lines)
           '
 
-      - name: Download Game & Keys
+      - name: Download Game, Update, DLC & Keys
         run: |
           mkdir -p workspace/keys workspace/game
           gdown "${{ github.event.inputs.keys_url }}" -O workspace/keys/prod.keys
+
           cd workspace/game
           gdown "${{ github.event.inputs.game_url }}"
+
+          if [ -n "${{ github.event.inputs.update_url }}" ]; then
+            gdown "${{ github.event.inputs.update_url }}"
+          fi
+
+          if [ -n "${{ github.event.inputs.dlc_url }}" ]; then
+            gdown "${{ github.event.inputs.dlc_url }}"
+          fi
+
           for f in *.zip; do [ -f "$f" ] && unzip -o "$f" && rm "$f" || true; done
+          ls -lh
 
       - name: Configure Preset & Build IPA
         run: |
           cd nxnative
           mkdir -p dm/ios/Resources
+
+          if [[ "${{ github.event.inputs.device }}" == A16* ]]; then
+            BC_FLAG="DM_PROF_TEX_BC_CPU=1"
+          else
+            BC_FLAG="DM_PROF_TEX_BC_CPU=0"
+          fi
+
           PRESET="${{ github.event.inputs.performance_preset }}"
           if [[ "$PRESET" == "Low RAM Saver"* ]]; then
-            printf "DM_OPMODE=0\nDM_RENDER_SCALE=0.65\nDM_FPS_LIMIT=30\nDM_PROF_TEX_BC_CPU=1\n" > dm/ios/Resources/env.txt
+            printf "DM_OPMODE=0\nDM_RENDER_SCALE=0.65\nDM_FPS_LIMIT=30\n${BC_FLAG}\n" > dm/ios/Resources/env.txt
           elif [[ "$PRESET" == Balanced* ]]; then
-            printf "DM_OPMODE=0\nDM_RENDER_SCALE=0.85\nDM_PROF_TEX_BC_CPU=1\n" > dm/ios/Resources/env.txt
+            printf "DM_OPMODE=0\nDM_RENDER_SCALE=0.85\n${BC_FLAG}\n" > dm/ios/Resources/env.txt
           else
-            printf "DM_OPMODE=1\nDM_RENDER_SCALE=1.0\nDM_PROF_TEX_BC_CPU=1\n" > dm/ios/Resources/env.txt
+            printf "DM_OPMODE=1\nDM_RENDER_SCALE=1.0\n${BC_FLAG}\n" > dm/ios/Resources/env.txt
           fi
 
           if [ -n "${{ github.event.inputs.mod_title_id }}" ]; then
