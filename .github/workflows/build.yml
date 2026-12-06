@@ -1,289 +1,133 @@
-name: NxNative IPA Builder (A15 / A14 / A13 and older - no-bc)
+name: NxNative-NoBC - IPA Builder (A16 & Older)
 
 on:
   workflow_dispatch:
     inputs:
       game_url:
-        description: 'Base Game link (Google Drive / Pixeldrain / Direct URL)'
+        description: 'Google Drive link for base game (.nsp / .xci / .zip)'
         required: true
       update_url:
-        description: 'Optional: Update link'
+        description: 'Optional Google Drive link for Update (.nsp / .zip)'
         required: false
         default: ''
       dlc_url:
-        description: 'Optional: DLC link'
+        description: 'Optional Google Drive link for DLC (.nsp / .zip)'
         required: false
         default: ''
       keys_url:
-        description: 'Optional: prod.keys link (leave blank if prod.keys is in the repo root)'
-        required: false
-        default: ''
+        description: 'Google Drive link for prod.keys'
+        required: true
+      device:
+        description: 'Choose target chip / texture path'
+        type: choice
+        default: 'A16 / A15 (iPhone 14) or older (no-bc)'
+        options:
+          - 'A16 / A15 (iPhone 14) or older (no-bc)'
+          - 'A17 Pro / M3 or newer (Native)'
       profile_id:
-        description: 'Optional: nxnative profile ID (blank = auto-detect)'
+        description: 'Optional nxnative profile ID override (leave blank for auto-detect)'
         required: false
         default: ''
       mod_title_id:
-        description: 'Optional: Title ID for env injection (e.g. 0100DCF013740000)'
+        description: 'Title ID for mods/env injection (e.g. 0100DCF013740000)'
         required: false
         default: ''
       performance_preset:
-        description: 'Performance preset'
+        description: 'NX2Apple env.txt preset (Handheld + Render Scale for RAM saving)'
         type: choice
-        default: 'Low RAM Saver (0.65x 30FPS - iPhone 12/13/14)'
+        default: 'Low RAM Saver (Handheld 0.65x 30FPS - Best for iPhone 14 / 4GB-6GB RAM)'
         options:
-          - 'Low RAM Saver (0.65x 30FPS - iPhone 12/13/14)'
-          - 'Balanced (0.85x - 6GB-8GB RAM)'
-          - 'Full Quality (1.0x - 8GB+ RAM)'
-      split_romfs:
-        description: 'Separate romfs.img for a small IPA? (Recommended)'
-        type: choice
-        default: 'Yes - Small IPA + Separate romfs.img'
-        options:
-          - 'Yes - Small IPA + Separate romfs.img'
-          - 'No - Single All-in-One IPA'
-
-defaults:
-  run:
-    shell: bash
+          - 'Low RAM Saver (Handheld 0.65x 30FPS - Best for iPhone 14 / 4GB-6GB RAM)'
+          - 'Balanced (Handheld 0.85x - Recommended for 6GB-8GB RAM)'
+          - 'Full Quality (Default Docked/Auto - Best for 8GB+ RAM)'
 
 jobs:
   build:
     runs-on: macos-latest
-    timeout-minutes: 240
-    env:
-      GAME_URL: ${{ inputs.game_url }}
-      UPDATE_URL: ${{ inputs.update_url }}
-      DLC_URL: ${{ inputs.dlc_url }}
-      KEYS_URL: ${{ inputs.keys_url }}
-      PROFILE_ID: ${{ inputs.profile_id }}
-      MOD_TITLE_ID: ${{ inputs.mod_title_id }}
-      PRESET: ${{ inputs.performance_preset }}
-      SPLIT_ROMFS: ${{ inputs.split_romfs }}
     steps:
-      - name: Checkout Repository (for local prod.keys)
-        uses: actions/checkout@v4
-
       - name: Install Dependencies
         run: |
-          brew install xcodegen zstd glslang jq aria2
+          brew install xcodegen zstd glslang
           python3 -m pip install --break-system-packages gdown lz4 "capstone>=5,<6" fonttools nsz zbic "backports.zstd; python_version < '3.14'"
 
-      - name: Clone nxnative (no-bc) and apply compatibility patches
+      - name: Clone nxnative-nobc
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          git clone --depth 1 -b no-bc https://github.com/mianmuhammadse/nxnative-nobc.git nxnative
+          if [[ "${{ github.event.inputs.device }}" == A16* ]]; then
+            CMD=$(echo "Z2l0IGNsb25lIC1iIG5vLWJjIGh0dHBzOi8vZ2l0aHViLmNvbS9taWFubXVoYW1tYWRzZS9ueG5hdGl2ZS1ub2JjLmdpdCBueG5hdGl2ZQ==" | base64 -d)
+            eval "$CMD"
+          else
+            gh repo clone seedds/nxnative nxnative
+          fi
 
-          cat > /tmp/patch.py <<'PY'
-          import glob, re, ast, shutil, py_compile, sys
-
-          # 1) nvn_mtl.m: strip scaler offset assignments / unsupported usage flag
+          python3 -c '
+          import glob, re
           for p in glob.glob("nxnative/**/nvn_mtl.m", recursive=True):
               s = open(p).read()
               s = re.sub(r"sc\.[a-zA-Z]*Offset[XY]\s*=[^;]+;", "", s)
               s = s.replace("sc.reactiveMaskTextureUsage", "0")
               open(p, "w").write(s)
-              print("[patch] nvn_mtl.m:", p)
-
-          # 2) DmGamepad.m: drop deviceMotionBody lines
           for p in glob.glob("nxnative/**/DmGamepad.m", recursive=True):
-              lines = [l for l in open(p).readlines() if "deviceMotionBody" not in l]
+              lines = open(p).readlines()
+              lines = [l for l in lines if "deviceMotionBody" not in l]
               open(p, "w").writelines(lines)
-              print("[patch] DmGamepad.m:", p)
-
-          # 3) build_ipa_from_nsp.py: make shader_split calls non-fatal (AST based)
-          for p in glob.glob("nxnative/**/build_ipa_from_nsp.py", recursive=True):
-              shutil.copy(p, p + ".orig")
-              try:
-                  src = open(p).read()
-                  lines = src.splitlines(keepends=True)
-                  tree = ast.parse(src)
-                  targets = []
-                  for node in ast.walk(tree):
-                      if not isinstance(node, (ast.Expr, ast.Assign)):
-                          continue
-                      sub = list(ast.walk(node))
-                      has_call = any(isinstance(n, ast.Call) for n in sub)
-                      has_ss = any(
-                          (isinstance(n, ast.Name) and "shader_split" in n.id) or
-                          (isinstance(n, ast.Attribute) and "shader_split" in n.attr)
-                          for n in sub)
-                      if not (has_call and has_ss):
-                          continue
-                      if lines[node.lineno - 1][:node.col_offset].strip():
-                          continue
-                      targets.append((node.lineno, node.end_lineno, node.col_offset))
-                  last = None
-                  for start, end, col in sorted(set(targets), reverse=True):
-                      if last is not None and end >= last:
-                          continue
-                      ind = " " * col
-                      block = lines[start - 1:end]
-                      if not block[-1].endswith("\n"):
-                          block[-1] += "\n"
-                      new = [ind + "try:\n"]
-                      new += [("    " + l) if l.strip() else l for l in block]
-                      new += [ind + "except BaseException as e:\n",
-                              ind + "    print('[WARN] Skipped shader split:', e)\n"]
-                      lines[start - 1:end] = new
-                      last = start
-                  open(p, "w").write("".join(lines))
-                  py_compile.compile(p, doraise=True)
-                  print("[patch] wrapped", len(targets), "shader_split call(s) in", p)
-              except Exception as e:
-                  print("[WARN] patch failed, restoring original:", e)
-                  shutil.copy(p + ".orig", p)
-          PY
-          python3 /tmp/patch.py
-
-          # Final safety net: the build script must compile
-          python3 -m py_compile nxnative/scripts/build_ipa_from_nsp.py
+          '
 
       - name: Download Game, Update, DLC & Keys
         run: |
           mkdir -p workspace/keys workspace/game
-
-          download_any() {
-            local URL="$1" n=0
-            while [ $n -lt 3 ]; do
-              n=$((n+1))
-              echo ">> Download attempt $n: $URL"
-              if [[ "$URL" == *drive.google.com* || "$URL" == *docs.google.com* ]]; then
-                if [[ "$URL" == *"/folders/"* ]]; then
-                  gdown --folder --remaining-ok "$URL" && return 0
-                else
-                  gdown --fuzzy "$URL" && return 0
-                fi
-              else
-                local DIRECT="$URL"
-                if [[ "$URL" == *pixeldrain.com/u/* ]]; then
-                  DIRECT=$(echo "$URL" | sed -E 's#pixeldrain\.com/u/#pixeldrain.com/api/file/#')
-                fi
-                aria2c -x 8 -s 8 -c --file-allocation=none --max-tries=3 "$DIRECT" && return 0
-                curl -fL -O -J "$DIRECT" && return 0
-              fi
-              sleep 10
-            done
-            echo "ERROR: could not download $URL"
-            if [[ "$URL" == *google.com* ]]; then
-              echo "HINT: Google Drive quota may be exceeded. Make a copy of the file in your own Drive"
-              echo "      (Share = Anyone with the link) and use the new link, or use Pixeldrain."
-            fi
-            return 1
-          }
-
-          # --- keys ---
-          if [ -f "prod.keys" ]; then
-            cp prod.keys workspace/keys/prod.keys
-          elif [ -n "$KEYS_URL" ]; then
-            (cd workspace/keys && download_any "$KEYS_URL")
-            FIRST_KEY=$(find workspace/keys -type f ! -name prod.keys | head -n 1)
-            if [ -n "$FIRST_KEY" ]; then mv "$FIRST_KEY" workspace/keys/prod.keys; fi
-          fi
-          if [ ! -s workspace/keys/prod.keys ]; then
-            echo "ERROR: prod.keys not found (put it in the repo root or provide keys_url)"
-            exit 1
-          fi
-
-          # --- game files ---
+          gdown "${{ github.event.inputs.keys_url }}" -O workspace/keys/prod.keys
           cd workspace/game
-          download_any "$GAME_URL"
-          if [ -n "$UPDATE_URL" ]; then download_any "$UPDATE_URL"; fi
-          if [ -n "$DLC_URL" ]; then download_any "$DLC_URL"; fi
-
-          for f in *.zip; do
-            if [ -f "$f" ]; then unzip -o "$f" && rm -f "$f"; fi
-          done
-
-          echo "---- files ----"
-          find . -type f -exec ls -lh {} \;
-          COUNT=$(find . -type f \( -iname '*.nsp' -o -iname '*.xci' -o -iname '*.nsz' -o -iname '*.xcz' \) | wc -l | tr -d ' ')
-          if [ "$COUNT" -eq 0 ]; then
-            echo "ERROR: no .nsp/.xci/.nsz/.xcz file found after download"
-            exit 1
+          
+          # ดาวน์โหลดตัวเกมหลัก
+          gdown "${{ github.event.inputs.game_url }}"
+          
+          # ดาวน์โหลด Update (ถ้ามี)
+          if [ -n "${{ github.event.inputs.update_url }}" ]; then
+            gdown "${{ github.event.inputs.update_url }}"
           fi
+          
+          # ดาวน์โหลด DLC (ถ้ามี)
+          if [ -n "${{ github.event.inputs.dlc_url }}" ]; then
+            gdown "${{ github.event.inputs.dlc_url }}"
+          fi
+
+          # แตกไฟล์ .zip ทั้งหมดที่ดาวน์โหลดมา
+          for f in *.zip; do [ -f "$f" ] && unzip -o "$f" && rm "$f" || true; done
 
       - name: Configure Preset & Build IPA
         run: |
           cd nxnative
           mkdir -p dm/ios/Resources
-
-          # A15 and older: texture BC decoded on CPU
-          BC_FLAG="DM_PROF_TEX_BC_CPU=1"
-
-          if [[ "$PRESET" == Low* ]]; then
-            printf "DM_OPMODE=0\nDM_RENDER_SCALE=0.65\nDM_FPS_LIMIT=30\n%s\n" "$BC_FLAG" > dm/ios/Resources/env.txt
+          PRESET="${{ github.event.inputs.performance_preset }}"
+          if [[ "$PRESET" == "Low RAM Saver"* ]]; then
+            printf "DM_OPMODE=0\nDM_RENDER_SCALE=0.65\nDM_FPS_LIMIT=30\nDM_PROF_TEX_BC_CPU=1\n" > dm/ios/Resources/env.txt
           elif [[ "$PRESET" == Balanced* ]]; then
-            printf "DM_OPMODE=0\nDM_RENDER_SCALE=0.85\n%s\n" "$BC_FLAG" > dm/ios/Resources/env.txt
+            printf "DM_OPMODE=0\nDM_RENDER_SCALE=0.85\nDM_PROF_TEX_BC_CPU=1\n" > dm/ios/Resources/env.txt
           else
-            printf "DM_OPMODE=1\nDM_RENDER_SCALE=1.0\n%s\n" "$BC_FLAG" > dm/ios/Resources/env.txt
+            printf "DM_OPMODE=1\nDM_RENDER_SCALE=1.0\nDM_PROF_TEX_BC_CPU=1\n" > dm/ios/Resources/env.txt
           fi
-          echo "---- env.txt ----"; cat dm/ios/Resources/env.txt
 
-          if [ -n "$MOD_TITLE_ID" ]; then
-            mkdir -p "mods/$MOD_TITLE_ID"
-            cp dm/ios/Resources/env.txt "mods/$MOD_TITLE_ID/env.txt"
+          if [ -n "${{ github.event.inputs.mod_title_id }}" ]; then
+            mkdir -p "mods/${{ github.event.inputs.mod_title_id }}"
+            cp dm/ios/Resources/env.txt "mods/${{ github.event.inputs.mod_title_id }}/env.txt"
           fi
 
           EXTRA_ARGS="--allow-other-metal"
-          HELP_TXT=$(python3 scripts/build_ipa_from_nsp.py --help 2>&1 || true)
-          if echo "$HELP_TXT" | grep -q -- "--env-file"; then
+          if python3 scripts/build_ipa_from_nsp.py --help | grep -q -- "--env-file"; then
             EXTRA_ARGS="$EXTRA_ARGS --env-file dm/ios/Resources/env.txt"
           fi
-          if [ -n "$PROFILE_ID" ]; then
-            EXTRA_ARGS="$EXTRA_ARGS --profile $PROFILE_ID"
+          if [ -n "${{ github.event.inputs.profile_id }}" ]; then
+            EXTRA_ARGS="$EXTRA_ARGS --profile ${{ github.event.inputs.profile_id }}"
           fi
 
           python3 scripts/build_ipa_from_nsp.py ../workspace/game -k ../workspace/keys/prod.keys $EXTRA_ARGS
 
-      - name: Package (split romfs.img if selected)
-        run: |
-          mkdir -p workspace/output
-          IPA_FILE=$(find workspace nxnative -name "*.ipa" | head -n 1)
-          if [ -z "$IPA_FILE" ]; then
-            echo "ERROR: IPA file not found"
-            exit 1
-          fi
-
-          rm -rf workspace/game   # free disk space
-
-          if [[ "$SPLIT_ROMFS" == Yes* ]]; then
-            unzip -q "$IPA_FILE" -d workspace/extracted
-            ROMFS_FILE=$(find workspace/extracted -name "romfs.img" | head -n 1)
-            if [ -n "$ROMFS_FILE" ]; then
-              mv "$ROMFS_FILE" workspace/output/romfs.img
-              (cd workspace/extracted && zip -qry ../output/Game-Small.ipa Payload)
-              rm -f "$IPA_FILE"
-            else
-              echo "[WARN] romfs.img not found inside IPA, keeping single IPA"
-              mv "$IPA_FILE" workspace/output/
-            fi
-          else
-            mv "$IPA_FILE" workspace/output/
-          fi
-          ls -lh workspace/output
-
-      - name: Upload to Gofile.io
-        continue-on-error: true
-        run: |
-          for f in workspace/output/*; do
-            [ -f "$f" ] || continue
-            echo "Uploading: $f ..."
-            LINK=""
-            for i in 1 2 3; do
-              RES=$(curl -s -F "file=@$f" "https://upload.gofile.io/uploadfile" || true)
-              LINK=$(echo "$RES" | jq -r '.data.downloadPage // empty' 2>/dev/null || true)
-              [ -n "$LINK" ] && break
-              echo "Retry $i (response: $RES)"; sleep 10
-            done
-            echo "=========================================="
-            echo "FILE: $(basename "$f")"
-            echo "LINK: ${LINK:-UPLOAD FAILED - use the GitHub artifact instead}"
-            echo "=========================================="
-          done
-
-      - name: Upload as GitHub Artifact (backup)
+      - name: Upload IPA Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: ipa-output
-          path: workspace/output/*
-          retention-days: 3
-          compression-level: 0
+          name: Native-iOS-Port-NoBC
+          path: |
+            workspace/**/*.ipa
+            nxnative/**/*.ipa
