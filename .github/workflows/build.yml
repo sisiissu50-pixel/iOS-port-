@@ -72,32 +72,64 @@ jobs:
             gh repo clone seedds/nxnative nxnative
           fi
 
-          python3 -c '
-          import glob, re
+          python3 - <<'PY'
+          import glob, re, ast
+
           for p in glob.glob("nxnative/**/nvn_mtl.m", recursive=True):
               s = open(p).read()
               s = re.sub(r"sc\.[a-zA-Z]*Offset[XY]\s*=[^;]+;", "", s)
               s = s.replace("sc.reactiveMaskTextureUsage", "0")
               open(p, "w").write(s)
+
           for p in glob.glob("nxnative/**/DmGamepad.m", recursive=True):
               lines = open(p).readlines()
               lines = [l for l in lines if "deviceMotionBody" not in l]
               open(p, "w").writelines(lines)
+
           for p in glob.glob("nxnative/**/build_ipa_from_nsp.py", recursive=True):
-              lines = open(p).readlines()
-              new_lines = []
-              for idx, l in enumerate(lines):
-                  st = l.lstrip()
-                  if idx > 30 and "shader_split" in st and not st.startswith(("#", "import", "from", "def ")) and "(" in st:
-                      indent = l[:len(l) - len(st)]
-                      new_lines.append(f"{indent}try:\n")
-                      new_lines.append(f"    {l}")
-                      new_lines.append(f"{indent}except BaseException as e:\n")
-                      new_lines.append(f"{indent}    print(\"[WARN] Skipped shader split:\", e)\n")
-                  else:
-                      new_lines.append(l)
-              open(p, "w").writelines(new_lines)
-          '
+              src = open(p).read()
+              lines = src.splitlines(keepends=True)
+              tree = ast.parse(src)
+
+              targets = []
+              for node in ast.walk(tree):
+                  if not isinstance(node, (ast.Expr, ast.Assign)):
+                      continue
+                  sub = list(ast.walk(node))
+                  has_call = any(isinstance(n, ast.Call) for n in sub)
+                  has_ss = any(
+                      (isinstance(n, ast.Name) and "shader_split" in n.id) or
+                      (isinstance(n, ast.Attribute) and "shader_split" in n.attr)
+                      for n in sub
+                  )
+                  if not (has_call and has_ss):
+                      continue
+                  # skip one-liners like "if x: foo()"
+                  if lines[node.lineno - 1][:node.col_offset].strip():
+                      continue
+                  targets.append((node.lineno, node.end_lineno, node.col_offset))
+
+              last_start = None
+              for start, end, col in sorted(set(targets), reverse=True):
+                  if last_start is not None and end >= last_start:
+                      continue  # skip overlapping/nested
+                  ind = " " * col
+                  block = lines[start - 1:end]
+                  if not block[-1].endswith("\n"):
+                      block[-1] += "\n"
+                  new = [ind + "try:\n"]
+                  new += [("    " + l) if l.strip() else l for l in block]
+                  new += [ind + "except BaseException as e:\n",
+                          ind + "    print('[WARN] Skipped shader split:', e)\n"]
+                  lines[start - 1:end] = new
+                  last_start = start
+
+              open(p, "w").write("".join(lines))
+              print("[patch] wrapped", len(targets), "shader_split call(s) in", p)
+          PY
+
+          # Fail fast if the patch broke the file
+          python3 -m py_compile nxnative/scripts/build_ipa_from_nsp.py
 
       - name: Download Game, Update, DLC & Keys
         run: |
