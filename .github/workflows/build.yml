@@ -4,14 +4,14 @@ on:
   workflow_dispatch:
     inputs:
       game_url:
-        description: 'Google Drive link for base game (.nsp / .xci / .zip)'
+        description: 'Google Drive link for base game (.nsp / .xci / .zip / Folder)'
         required: true
       update_url:
-        description: 'Optional Google Drive link for Update (.nsp / .zip)'
+        description: 'Optional Google Drive link for Update (.nsp / .zip / Folder)'
         required: false
         default: ''
       dlc_url:
-        description: 'Optional Google Drive link for DLC (.nsp / .zip)'
+        description: 'Optional Google Drive link for DLC (.nsp / .zip / Folder)'
         required: false
         default: ''
       keys_url:
@@ -77,24 +77,34 @@ jobs:
       - name: Download Game, Update, DLC & Keys
         run: |
           mkdir -p workspace/keys workspace/game
-          gdown "${{ github.event.inputs.keys_url }}" -O workspace/keys/prod.keys
+          gdown --fuzzy "${{ github.event.inputs.keys_url }}" -O workspace/keys/prod.keys
           cd workspace/game
           
-          # ดาวน์โหลดตัวเกมหลัก
-          gdown "${{ github.event.inputs.game_url }}"
-          
-          # ดาวน์โหลด Update (ถ้ามี)
-          if [ -n "${{ github.event.inputs.update_url }}" ]; then
-            gdown "${{ github.event.inputs.update_url }}"
-          fi
-          
-          # ดาวน์โหลด DLC (ถ้ามี)
-          if [ -n "${{ github.event.inputs.dlc_url }}" ]; then
-            gdown "${{ github.event.inputs.dlc_url }}"
-          fi
+          download_item() {
+            local url="$1"
+            if [ -n "$url" ]; then
+              if [[ "$url" == *"/folders/"* ]]; then
+                gdown --folder "$url"
+              else
+                gdown --fuzzy "$url"
+              fi
+            fi
+          }
 
-          # แตกไฟล์ .zip ทั้งหมดที่ดาวน์โหลดมา
-          for f in *.zip; do [ -f "$f" ] && unzip -o "$f" && rm "$f" || true; done
+          # ดาวน์โหลดตัวเกมหลัก, Update และ DLC (รองรับทั้งไฟล์เดี่ยว .zip และลิงก์โฟลเดอร์)
+          download_item "${{ github.event.inputs.game_url }}"
+          download_item "${{ github.event.inputs.update_url }}"
+          download_item "${{ github.event.inputs.dlc_url }}"
+
+          # แตกไฟล์ .zip ทั้งหมด (รวมถึงไฟล์ .zip ที่อยู่ในโฟลเดอร์ย่อย)
+          find . -type f -name "*.zip" -exec unzip -o {} -d . \; -exec rm {} \;
+
+          # ย้ายไฟล์เกม/อัปเดต/DLC (.nsp, .nsz, .xci, .xcz) ทั้งหมดจากโฟลเดอร์ย่อยมาไว้ชั้นนอกสุด
+          find . -mindepth 2 -type f \( -iname "*.nsp" -o -iname "*.nsz" -o -iname "*.xci" -o -iname "*.xcz" \) -exec mv -n {} . \;
+
+          # แสดงรายชื่อไฟล์ทั้งหมดที่สคริปต์จะนำไป Build (ไว้เช็กใน Log)
+          echo "=== Files ready for build ==="
+          ls -lh
 
       - name: Configure Preset & Build IPA
         run: |
