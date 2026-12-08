@@ -77,7 +77,7 @@ jobs:
       - name: Download Game, Update, DLC & Keys
         run: |
           mkdir -p workspace/keys workspace/game
-          gdown --fuzzy "${{ github.event.inputs.keys_url }}" -O workspace/keys/prod.keys
+          gdown "${{ github.event.inputs.keys_url }}" -O workspace/keys/prod.keys
           cd workspace/game
           
           download_item() {
@@ -86,7 +86,7 @@ jobs:
               if [[ "$url" == *"/folders/"* ]]; then
                 gdown --folder "$url"
               else
-                gdown --fuzzy "$url"
+                gdown "$url"
               fi
             fi
           }
