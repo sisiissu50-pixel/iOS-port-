@@ -3,33 +3,63 @@ name: NxNative - NX2Apple Updated IPA Builder
 on:
   workflow_dispatch:
     inputs:
-      device:
-        description: "Choose target chip / texture path"
-        required: true
-        type: choice
-        default: "A16 / M2 or older (BC fallback - nxnative-nobc)"
-        options:
-          - "A16 / M2 or older (BC fallback - nxnative-nobc)"
-          - "A17 Pro / A18 / M3+ or newer (standard - nxnative)"
-      profile_id:
-        description: "Optional nxnative profile ID override (leave blank)"
+      game_url:
+        description: "🔗 ลิงก์ไฟล์เกมหลัก (.nsp/.xci/.zip/.rar - หลาย Part คั่นด้วยลูกน้ำ ,)"
+        required: false
+        type: string
+        default: ""
+      keys_url:
+        description: "🔑 ลิงก์ไฟล์ prod.keys"
+        required: false
+        type: string
+        default: ""
+      update_url:
+        description: "⬆️ ลิงก์ไฟล์ Update (ถ้ามี)"
+        required: false
+        type: string
+        default: ""
+      dlc_url:
+        description: "📦 ลิงก์ไฟล์ DLC (ถ้ามี)"
+        required: false
+        type: string
+        default: ""
+      mod_url:
+        description: "🛠️ ลิงก์ไฟล์ Mod .zip (ถ้ามี)"
         required: false
         type: string
         default: ""
       mod_title_id:
-        description: "Title ID for mods/env injection"
+        description: "🎮 Title ID ของเกม (เช่น 0100AD80208A8000)"
         required: false
         type: string
         default: "0100AD80208A8000"
-      performance_preset:
-        description: "NX2Apple env.txt preset"
+      device:
+        description: "📱 เลือกรุ่นชิป (A13-A16 เลือก No-BC)"
         required: true
         type: choice
-        default: "Balanced (Handheld 0.85x - Recommended for 6GB-8GB RAM)"
+        default: "A13 - A16 / M1 - M2 (No-BC fallback - nxnative-nobc)"
         options:
+          - "A13 - A16 / M1 - M2 (No-BC fallback - nxnative-nobc)"
+          - "A17 Pro / A18 / M3+ or newer (standard - nxnative)"
+      performance_preset:
+        description: "⚡ โหมดความแรง / ประหยัด RAM"
+        required: true
+        type: choice
+        default: "Low RAM Saver (Handheld 0.65x 30FPS - Best for A13-A15 4GB RAM)"
+        options:
+          - "Low RAM Saver (Handheld 0.65x 30FPS - Best for A13-A15 4GB RAM)"
+          - "Balanced (Handheld 0.85x - Recommended for A15/A16 6GB RAM)"
           - "Full Quality (Default Docked/Auto - Best for 8GB+ RAM)"
-          - "Balanced (Handheld 0.85x - Recommended for 6GB-8GB RAM)"
-          - "Low RAM Saver (Handheld 0.65x 30FPS - For A14-A16 4GB-6GB)"
+      gofile_token:
+        description: "☁️ Gofile Token (ไม่ใส่ก็ได้ จะได้ลิงก์ Guest)"
+        required: false
+        type: string
+        default: ""
+      profile_id:
+        description: "Optional nxnative profile ID override (ปล่อยว่างไว้)"
+        required: false
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -48,15 +78,15 @@ jobs:
           sudo rm -rf /Users/runner/hostedtoolcache/Android || true
           df -h
 
-      - name: Checkout BC fallback version (nxnative-nobc)
-        if: inputs.device == 'A16 / M2 or older (BC fallback - nxnative-nobc)'
+      - name: Checkout No-BC fallback version (A13 - A16 / M1 - M2)
+        if: contains(inputs.device, 'nxnative-nobc')
         uses: actions/checkout@v4
         with:
           repository: mianmuhammadse/nxnative-nobc
           ref: no-bc
 
-      - name: Checkout standard nxnative version (upstream main)
-        if: inputs.device == 'A17 Pro / A18 / M3+ or newer (standard - nxnative)'
+      - name: Checkout standard nxnative version (A17 Pro / M3+)
+        if: contains(inputs.device, 'standard - nxnative')
         uses: actions/checkout@v4
         with:
           repository: seedds/nxnative
@@ -85,11 +115,11 @@ jobs:
 
       - name: Download game files, mod, and keys (Supports Multi-part ROMs)
         env:
-          GAME_URL: ${{ secrets.Game_URL }}
-          UPDATE_URL: ${{ secrets.Update_URL }}
-          DLC_URL: ${{ secrets.DLC_URL }}
-          KEYS_URL: ${{ secrets.Keys_URL }}
-          MOD_URL: ${{ secrets.MOD_URL }}
+          GAME_URL: ${{ inputs.game_url || secrets.Game_URL }}
+          UPDATE_URL: ${{ inputs.update_url || secrets.Update_URL }}
+          DLC_URL: ${{ inputs.dlc_url || secrets.DLC_URL }}
+          KEYS_URL: ${{ inputs.keys_url || secrets.Keys_URL }}
+          MOD_URL: ${{ inputs.mod_url || secrets.MOD_URL }}
         shell: bash
         run: |
           set -euo pipefail
@@ -106,8 +136,8 @@ jobs:
           out_dir = Path(sys.argv[2])
           prefix = sys.argv[3]
 
-          # แยกลิงก์กรณีใส่มาหลายบรรทัด หรือคั่นด้วยลูกน้ำ (สำหรับไฟล์ ROM แยก Part)
-          urls = [u.strip() for u in re.split(r'[\n,]+', raw_urls) if u.strip()]
+          # แยกลิงก์กรณีคั่นด้วยลูกน้ำ เว้นวรรค หรือขึ้นบรรทัดใหม่
+          urls = [u.strip() for u in re.split(r'[\n,\s]+', raw_urls) if u.strip()]
 
           for idx, url in enumerate(urls, 1):
               parsed = urlparse(url)
@@ -129,7 +159,6 @@ jobs:
 
               print(f"[{prefix}] Downloading part {idx}/{len(urls)}...")
               if fid:
-                  # ใช้ gdown โหลดเข้าโฟลเดอร์เพื่อรักษาชื่อไฟล์เดิม (สำคัญมากสำหรับไฟล์แบ่ง Part .part1.rar / .001)
                   subprocess.run(["gdown", fid, "-O", str(part_dir) + "/"], check=True)
               else:
                   fname = os.path.basename(parsed.path) or f"{prefix}_part{idx}.bin"
@@ -138,7 +167,7 @@ jobs:
           EOF
 
           if [[ -z "${GAME_URL:-}" ]]; then
-            echo "::error::Game_URL secret is empty."
+            echo "::error::กรุณาใส่ลิงก์ไฟล์เกมในช่อง game_url ก่อนกด Run workflow"
             exit 1
           fi
           python "$WORK/dl.py" "$GAME_URL" "$DL_DIR" "game"
@@ -193,7 +222,6 @@ jobs:
               print(f"[ROM Separated] Added ({label}): {dst.name}")
 
           def proc(label):
-              # รวมไฟล์ทุก Part ของหมวดนั้นๆ มาไว้ที่เดียวกันก่อนแตกไฟล์
               stage_dir = work / f"stage-{label}"
               stage_dir.mkdir(parents=True, exist_ok=True)
               part_dirs = sorted(dl_dir.glob(f"{label}_part*"))
@@ -209,7 +237,6 @@ jobs:
               if not files:
                   return
 
-              # ตรวจสอบว่าเป็นไฟล์บีบอัดหรือไฟล์แยก Part หรือไม่
               first_archive = None
               for f in files:
                   name_low = f.name.lower()
@@ -238,23 +265,7 @@ jobs:
                       else:
                           raise SystemExit(f"No valid ROM packages found in {label}")
               else:
-                  # กรณีเป็นไฟล์ ROM ตรงๆ (ไม่ได้บีบอัด)
                   for idx, src in enumerate(files, 1):
                       if src.suffix.lower() in exts:
                           add_pkg(src, label)
                       else:
-                          with src.open("rb") as f:
-                              sig = f.read(8)
-                          ext = ".xci" if sig[:4] == b"HEAD" else (".nup" if sig[:3] == b"NUP" else ".nsp")
-                          dst = game_dir / f"{label}_{idx}{ext}"
-                          shutil.copy2(src, dst)
-                          print(f"[ROM Separated] Added direct file: {dst.name}")
-
-          proc("game")
-          proc("update")
-          proc("dlc")
-          EOF
-
-          python "$WORK/prep.py" "$DL_DIR" "$WORK" "$GAME_DIR"
-          rm -rf "$DL_DIR" "$WORK/stage-"* "$WORK/extracted-"*
-          echo "=== Final Separated ROM Files ==="
