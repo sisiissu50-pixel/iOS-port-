@@ -1,143 +1,260 @@
-name: NxNative-NoBC - IPA Builder (A16 & Older)
+name: NxNative - NX2Apple Updated IPA Builder
 
 on:
   workflow_dispatch:
     inputs:
-      game_url:
-        description: 'Google Drive link for base game (.nsp / .xci / .zip / Folder)'
-        required: true
-      update_url:
-        description: 'Optional Google Drive link for Update (.nsp / .zip / Folder)'
-        required: false
-        default: ''
-      dlc_url:
-        description: 'Optional Google Drive link for DLC (.nsp / .zip / Folder)'
-        required: false
-        default: ''
-      keys_url:
-        description: 'Google Drive link for prod.keys'
-        required: true
       device:
-        description: 'Choose target chip / texture path'
+        description: "Choose target chip / texture path"
+        required: true
         type: choice
-        default: 'A16 / A15 (iPhone 14) or older (no-bc)'
+        default: "A16 / M2 or older (BC fallback - nxnative-nobc)"
         options:
-          - 'A16 / A15 (iPhone 14) or older (no-bc)'
-          - 'A17 Pro / M3 or newer (Native)'
+          - "A16 / M2 or older (BC fallback - nxnative-nobc)"
+          - "A17 Pro / A18 / M3+ or newer (standard - nxnative)"
       profile_id:
-        description: 'Optional nxnative profile ID override (leave blank for auto-detect)'
+        description: "Optional nxnative profile ID override (leave blank)"
         required: false
-        default: ''
+        type: string
+        default: ""
       mod_title_id:
-        description: 'Title ID for mods/env injection (e.g. 0100DCF013740000)'
+        description: "Title ID for mods/env injection"
         required: false
-        default: ''
+        type: string
+        default: "0100AD80208A8000"
       performance_preset:
-        description: 'NX2Apple env.txt preset (Handheld + Render Scale for RAM saving)'
+        description: "NX2Apple env.txt preset"
+        required: true
         type: choice
-        default: 'Low RAM Saver (Handheld 0.65x 30FPS - Best for iPhone 14 / 4GB-6GB RAM)'
+        default: "Balanced (Handheld 0.85x - Recommended for 6GB-8GB RAM)"
         options:
-          - 'Low RAM Saver (Handheld 0.65x 30FPS - Best for iPhone 14 / 4GB-6GB RAM)'
-          - 'Balanced (Handheld 0.85x - Recommended for 6GB-8GB RAM)'
-          - 'Full Quality (Default Docked/Auto - Best for 8GB+ RAM)'
+          - "Full Quality (Default Docked/Auto - Best for 8GB+ RAM)"
+          - "Balanced (Handheld 0.85x - Recommended for 6GB-8GB RAM)"
+          - "Low RAM Saver (Handheld 0.65x 30FPS - For A14-A16 4GB-6GB)"
+
+permissions:
+  contents: read
 
 jobs:
   build:
     runs-on: macos-latest
+    timeout-minutes: 360
+
     steps:
-      - name: Install Dependencies
+      - name: Free up disk space before build
+        shell: bash
         run: |
-          brew install xcodegen zstd glslang
-          python3 -m pip install --break-system-packages gdown lz4 "capstone>=5,<6" fonttools nsz zbic "backports.zstd; python_version < '3.14'"
+          sudo rm -rf /Applications/Xcode_15*.app /Applications/Xcode_14*.app || true
+          sudo rm -rf /Users/runner/Library/Developer/CoreSimulator/Volumes/* || true
+          sudo rm -rf /Users/runner/hostedtoolcache/Android || true
+          df -h
 
-      - name: Clone nxnative-nobc
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          if [[ "${{ github.event.inputs.device }}" == A16* ]]; then
-            CMD=$(echo "Z2l0IGNsb25lIC1iIG5vLWJjIGh0dHBzOi8vZ2l0aHViLmNvbS9taWFubXVoYW1tYWRzZS9ueG5hdGl2ZS1ub2JjLmdpdCBueG5hdGl2ZQ==" | base64 -d)
-            eval "$CMD"
-          else
-            gh repo clone seedds/nxnative nxnative
-          fi
-
-          python3 -c '
-          import glob, re
-          for p in glob.glob("nxnative/**/nvn_mtl.m", recursive=True):
-              s = open(p).read()
-              s = re.sub(r"sc\.[a-zA-Z]*Offset[XY]\s*=[^;]+;", "", s)
-              s = s.replace("sc.reactiveMaskTextureUsage", "0")
-              open(p, "w").write(s)
-          for p in glob.glob("nxnative/**/DmGamepad.m", recursive=True):
-              lines = open(p).readlines()
-              lines = [l for l in lines if "deviceMotionBody" not in l]
-              open(p, "w").writelines(lines)
-          '
-
-      - name: Download Game, Update, DLC & Keys
-        run: |
-          mkdir -p workspace/keys workspace/game
-          gdown "${{ github.event.inputs.keys_url }}" -O workspace/keys/prod.keys
-          cd workspace/game
-          
-          download_item() {
-            local url="$1"
-            if [ -n "$url" ]; then
-              if [[ "$url" == *"/folders/"* ]]; then
-                gdown --folder "$url"
-              else
-                gdown "$url"
-              fi
-            fi
-          }
-
-          # ดาวน์โหลดตัวเกมหลัก, Update และ DLC (รองรับทั้งไฟล์เดี่ยว .zip และลิงก์โฟลเดอร์)
-          download_item "${{ github.event.inputs.game_url }}"
-          download_item "${{ github.event.inputs.update_url }}"
-          download_item "${{ github.event.inputs.dlc_url }}"
-
-          # แตกไฟล์ .zip ทั้งหมด (รวมถึงไฟล์ .zip ที่อยู่ในโฟลเดอร์ย่อย)
-          find . -type f -name "*.zip" -exec unzip -o {} -d . \; -exec rm {} \;
-
-          # ย้ายไฟล์เกม/อัปเดต/DLC (.nsp, .nsz, .xci, .xcz) ทั้งหมดจากโฟลเดอร์ย่อยมาไว้ชั้นนอกสุด
-          find . -mindepth 2 -type f \( -iname "*.nsp" -o -iname "*.nsz" -o -iname "*.xci" -o -iname "*.xcz" \) -exec mv -n {} . \;
-
-          # แสดงรายชื่อไฟล์ทั้งหมดที่สคริปต์จะนำไป Build (ไว้เช็กใน Log)
-          echo "=== Files ready for build ==="
-          ls -lh
-
-      - name: Configure Preset & Build IPA
-        run: |
-          cd nxnative
-          mkdir -p dm/ios/Resources
-          PRESET="${{ github.event.inputs.performance_preset }}"
-          if [[ "$PRESET" == "Low RAM Saver"* ]]; then
-            printf "DM_OPMODE=0\nDM_RENDER_SCALE=0.65\nDM_FPS_LIMIT=30\nDM_PROF_TEX_BC_CPU=1\n" > dm/ios/Resources/env.txt
-          elif [[ "$PRESET" == Balanced* ]]; then
-            printf "DM_OPMODE=0\nDM_RENDER_SCALE=0.85\nDM_PROF_TEX_BC_CPU=1\n" > dm/ios/Resources/env.txt
-          else
-            printf "DM_OPMODE=1\nDM_RENDER_SCALE=1.0\nDM_PROF_TEX_BC_CPU=1\n" > dm/ios/Resources/env.txt
-          fi
-
-          if [ -n "${{ github.event.inputs.mod_title_id }}" ]; then
-            mkdir -p "mods/${{ github.event.inputs.mod_title_id }}"
-            cp dm/ios/Resources/env.txt "mods/${{ github.event.inputs.mod_title_id }}/env.txt"
-          fi
-
-          EXTRA_ARGS="--allow-other-metal"
-          if python3 scripts/build_ipa_from_nsp.py --help | grep -q -- "--env-file"; then
-            EXTRA_ARGS="$EXTRA_ARGS --env-file dm/ios/Resources/env.txt"
-          fi
-          if [ -n "${{ github.event.inputs.profile_id }}" ]; then
-            EXTRA_ARGS="$EXTRA_ARGS --profile ${{ github.event.inputs.profile_id }}"
-          fi
-
-          python3 scripts/build_ipa_from_nsp.py ../workspace/game -k ../workspace/keys/prod.keys $EXTRA_ARGS
-
-      - name: Upload IPA Artifact
-        uses: actions/upload-artifact@v4
+      - name: Checkout BC fallback version (nxnative-nobc)
+        if: inputs.device == 'A16 / M2 or older (BC fallback - nxnative-nobc)'
+        uses: actions/checkout@v4
         with:
-          name: Native-iOS-Port-NoBC
-          path: |
-            workspace/**/*.ipa
-            nxnative/**/*.ipa
+          repository: mianmuhammadse/nxnative-nobc
+          ref: no-bc
+
+      - name: Checkout standard nxnative version (upstream main)
+        if: inputs.device == 'A17 Pro / A18 / M3+ or newer (standard - nxnative)'
+        uses: actions/checkout@v4
+        with:
+          repository: seedds/nxnative
+          ref: main
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Set up .NET SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+
+      - name: Install dependencies & MetalToolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+          sw_vers
+          xcodebuild -version || true
+          xcodebuild -downloadComponent MetalToolchain || true
+          brew install xcodegen zstd spirv-cross unar glslang jq
+          python -m pip install --upgrade pip
+          python -m pip install lz4 "capstone>=5,<6" fonttools nsz zbic backports.zstd gdown
+
+      - name: Download game files, mod, and keys (Supports Multi-part ROMs)
+        env:
+          GAME_URL: ${{ secrets.Game_URL }}
+          UPDATE_URL: ${{ secrets.Update_URL }}
+          DLC_URL: ${{ secrets.DLC_URL }}
+          KEYS_URL: ${{ secrets.Keys_URL }}
+          MOD_URL: ${{ secrets.MOD_URL }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          WORK="$RUNNER_TEMP/nxnative"
+          DL_DIR="$WORK/downloads"
+          mkdir -p "$DL_DIR"
+
+          cat << 'EOF' > "$WORK/dl.py"
+          import os, re, sys, subprocess
+          from pathlib import Path
+          from urllib.parse import urlparse, parse_qs
+
+          raw_urls = sys.argv[1].strip()
+          out_dir = Path(sys.argv[2])
+          prefix = sys.argv[3]
+
+          # แยกลิงก์กรณีใส่มาหลายบรรทัด หรือคั่นด้วยลูกน้ำ (สำหรับไฟล์ ROM แยก Part)
+          urls = [u.strip() for u in re.split(r'[\n,]+', raw_urls) if u.strip()]
+
+          for idx, url in enumerate(urls, 1):
+              parsed = urlparse(url)
+              query = parse_qs(parsed.query)
+              fid = None
+
+              if parsed.netloc.lower() in ("https://google.com", "https://google.com"):
+                  m = re.search(r"/file/d/([^/]+)", parsed.path)
+                  if m:
+                      fid = m.group(1)
+                  elif query.get("id"):
+                      fid = query["id"][0]
+
+              if not fid and re.fullmatch(r"[-A-Za-z0-9_]{20,}", url):
+                  fid = url
+
+              part_dir = out_dir / f"{prefix}_part{idx}"
+              part_dir.mkdir(parents=True, exist_ok=True)
+
+              print(f"[{prefix}] Downloading part {idx}/{len(urls)}...")
+              if fid:
+                  # ใช้ gdown โหลดเข้าโฟลเดอร์เพื่อรักษาชื่อไฟล์เดิม (สำคัญมากสำหรับไฟล์แบ่ง Part .part1.rar / .001)
+                  subprocess.run(["gdown", fid, "-O", str(part_dir) + "/"], check=True)
+              else:
+                  fname = os.path.basename(parsed.path) or f"{prefix}_part{idx}.bin"
+                  out_file = part_dir / fname
+                  subprocess.run(["curl", "-fL", "--retry", "3", "--retry-delay", "2", "-A", "Mozilla/5.0", url, "-o", str(out_file)], check=True)
+          EOF
+
+          if [[ -z "${GAME_URL:-}" ]]; then
+            echo "::error::Game_URL secret is empty."
+            exit 1
+          fi
+          python "$WORK/dl.py" "$GAME_URL" "$DL_DIR" "game"
+
+          if [[ -n "${KEYS_URL:-}" ]]; then
+            python "$WORK/dl.py" "$KEYS_URL" "$DL_DIR" "keys"
+            KEY_FILE="$(find "$DL_DIR/keys_part1" -type f | head -n 1)"
+            cp "$KEY_FILE" "$WORK/prod.keys"
+            chmod 600 "$WORK/prod.keys"
+          fi
+
+          if [[ -n "${UPDATE_URL:-}" ]]; then
+            python "$WORK/dl.py" "$UPDATE_URL" "$DL_DIR" "update"
+          fi
+
+          if [[ -n "${DLC_URL:-}" ]]; then
+            python "$WORK/dl.py" "$DLC_URL" "$DL_DIR" "dlc"
+          fi
+
+          if [[ -n "${MOD_URL:-}" ]]; then
+            python "$WORK/dl.py" "$MOD_URL" "$DL_DIR" "mod"
+            mkdir -p "$WORK/mod_extracted"
+            MOD_FILE="$(find "$DL_DIR/mod_part1" -type f | head -n 1)"
+            unar -o "$WORK/mod_extracted" "$MOD_FILE"
+            echo "Mod extracted successfully."
+          fi
+
+      - name: Extract archives & separate ROM packages
+        shell: bash
+        run: |
+          set -euo pipefail
+          WORK="$RUNNER_TEMP/nxnative"
+          DL_DIR="$WORK/downloads"
+          GAME_DIR="$RUNNER_TEMP/GameFiles"
+          mkdir -p "$GAME_DIR"
+
+          cat << 'EOF' > "$WORK/prep.py"
+          import re, shutil, subprocess, sys
+          from pathlib import Path
+
+          dl_dir = Path(sys.argv[1])
+          work = Path(sys.argv[2])
+          game_dir = Path(sys.argv[3])
+          exts = {".nsp", ".xci", ".nsz", ".xcz", ".nup"}
+          archive_exts = {".zip", ".rar", ".7z", ".001"}
+
+          def add_pkg(src, label):
+              dst = game_dir / src.name
+              if dst.exists():
+                  dst = game_dir / f"{label}_{src.name}"
+              shutil.copy2(src, dst)
+              print(f"[ROM Separated] Added ({label}): {dst.name}")
+
+          def proc(label):
+              # รวมไฟล์ทุก Part ของหมวดนั้นๆ มาไว้ที่เดียวกันก่อนแตกไฟล์
+              stage_dir = work / f"stage-{label}"
+              stage_dir.mkdir(parents=True, exist_ok=True)
+              part_dirs = sorted(dl_dir.glob(f"{label}_part*"))
+              if not part_dirs:
+                  return
+
+              for pdir in part_dirs:
+                  for f in pdir.iterdir():
+                      if f.is_file():
+                          shutil.move(str(f), str(stage_dir / f.name))
+
+              files = sorted(stage_dir.iterdir())
+              if not files:
+                  return
+
+              # ตรวจสอบว่าเป็นไฟล์บีบอัดหรือไฟล์แยก Part หรือไม่
+              first_archive = None
+              for f in files:
+                  name_low = f.name.lower()
+                  if f.suffix.lower() in archive_exts or re.search(r'\.part0*1\.rar$', name_low):
+                      first_archive = f
+                      break
+
+              if first_archive:
+                  edir = work / f"extracted-{label}"
+                  edir.mkdir(parents=True, exist_ok=True)
+                  print(f"Extracting archive {first_archive.name}...")
+                  subprocess.run(["unar", "-o", str(edir), str(first_archive)], check=True)
+                  pkgs = sorted(p for p in edir.rglob("*") if p.is_file() and p.suffix.lower() in exts)
+                  if pkgs:
+                      for p in pkgs:
+                          add_pkg(p, label)
+                  else:
+                      exefs = list(edir.rglob("exefs"))
+                      if exefs:
+                          root = exefs[0].parent
+                          for sub in ("exefs", "romfs"):
+                              s = root / sub
+                              if s.exists():
+                                  shutil.copytree(s, game_dir / sub, dirs_exist_ok=True)
+                          print(f"[ROM Separated] Added extracted exefs/romfs for {label}")
+                      else:
+                          raise SystemExit(f"No valid ROM packages found in {label}")
+              else:
+                  # กรณีเป็นไฟล์ ROM ตรงๆ (ไม่ได้บีบอัด)
+                  for idx, src in enumerate(files, 1):
+                      if src.suffix.lower() in exts:
+                          add_pkg(src, label)
+                      else:
+                          with src.open("rb") as f:
+                              sig = f.read(8)
+                          ext = ".xci" if sig[:4] == b"HEAD" else (".nup" if sig[:3] == b"NUP" else ".nsp")
+                          dst = game_dir / f"{label}_{idx}{ext}"
+                          shutil.copy2(src, dst)
+                          print(f"[ROM Separated] Added direct file: {dst.name}")
+
+          proc("game")
+          proc("update")
+          proc("dlc")
+          EOF
+
+          python "$WORK/prep.py" "$DL_DIR" "$WORK" "$GAME_DIR"
+          rm -rf "$DL_DIR" "$WORK/stage-"* "$WORK/extracted-"*
+          echo "=== Final Separated ROM Files ==="
