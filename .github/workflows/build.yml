@@ -137,16 +137,16 @@ jobs:
           '
           cd nxnative
           if [[ "$DEV" == A16* ]]; then
-            python3 -c '
-            import glob
-            bad = ("reactiveMaskTextureUsage", "reactiveTextureUsage", "outputResolutionMotionVectorsEnabled", "colorContentOffset", "depthContentOffset", "motionContentOffset", "reactiveMaskContentOffset", "outputOffset")
-            for p in glob.glob("**/*nvn_mtl.m", recursive=True):
-                lines = open(p, errors="replace").read().splitlines(keepends=True)
-                open(p, "w").write("".join(l[:len(l)-len(l.lstrip())] + "u = sc.reactiveTextureUsage;\n" if "else u = sc.reactiveTextureUsage;" in l else ("// " + l if any(b in l for b in bad) and not l.lstrip().startswith("//") else l) for l in lines))
-            for p in glob.glob("**/*DmGamepad.m", recursive=True):
-                lines = open(p, errors="replace").read().splitlines(keepends=True)
-                open(p, "w").write("".join(("// " + l if "deviceMotionBody" in l and not l.lstrip().startswith("//") else l) for l in lines))
-            '
+          python3 -c '
+          import glob
+          bad = ("reactiveMaskTextureUsage", "reactiveTextureUsage", "outputResolutionMotionVectorsEnabled", "colorContentOffset", "depthContentOffset", "motionContentOffset", "reactiveMaskContentOffset", "outputOffset")
+          for p in glob.glob("**/*nvn_mtl.m", recursive=True):
+              lines = open(p, errors="replace").read().splitlines(keepends=True)
+              open(p, "w").write("".join(l[:len(l)-len(l.lstrip())] + "u = sc.reactiveTextureUsage;\n" if "else u = sc.reactiveTextureUsage;" in l else ("// " + l if any(b in l for b in bad) and not l.lstrip().startswith("//") else l) for l in lines))
+          for p in glob.glob("**/*DmGamepad.m", recursive=True):
+              lines = open(p, errors="replace").read().splitlines(keepends=True)
+              open(p, "w").write("".join(("// " + l if "deviceMotionBody" in l and not l.lstrip().startswith("//") else l) for l in lines))
+          '
           fi
           CHAIN="$(find . -name dmsh_chain.py -type f -print -quit)"
           [[ -n "$CHAIN" ]] && python "$CHAIN" --update-lock && python "$CHAIN" --header || true
@@ -198,3 +198,5 @@ jobs:
           /usr/libexec/PlistBuddy -c "Delete :UISupportedInterfaceOrientations" "$APP_DIR/Info.plist" 2>/dev/null || true
           /usr/libexec/PlistBuddy -c "Add :UISupportedInterfaceOrientations array" "$APP_DIR/Info.plist"
           /usr/libexec/PlistBuddy -c "Add :UISupportedInterfaceOrientations:0 string UIInterfaceOrientationLandscapeLeft" "$APP_DIR/Info.plist"
+          /usr/libexec/PlistBuddy -c "Add :UISupportedInterfaceOrientations:1 string UIInterfaceOrientationLandscapeRight" "$APP_DIR/Info.plist"
+
