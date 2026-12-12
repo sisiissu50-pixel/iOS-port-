@@ -153,6 +153,11 @@ jobs:
           MAIN_TID=$(ls "$G" | grep -oE '0100[0-9A-Fa-f]{12}' | grep -E '000$' | head -n 1 || true)
           CMD=(python3 scripts/build_ipa_from_nsp.py "$G" -o "$OUT" -k "$W/prod.keys" --allow-other-metal)
           [[ -n "$MAIN_TID" ]] && CMD+=(--title-id "$MAIN_TID")
+          if python3 scripts/build_ipa_from_nsp.py --help | grep -q -- "--skip-shader-capture"; then
+            CMD+=(--skip-shader-capture)
+          elif python3 scripts/build_ipa_from_nsp.py --help | grep -q -- "--no-shader-capture"; then
+            CMD+=(--no-shader-capture)
+          fi
           "${CMD[@]}"
 
       - name: Separate ROM & Upload Gofile
@@ -197,6 +202,3 @@ jobs:
           /usr/libexec/PlistBuddy -c "Add :UISupportedInterfaceOrientations array" "$APP_DIR/Info.plist" 2>/dev/null || true
           /usr/libexec/PlistBuddy -c "Delete :UISupportedInterfaceOrientations" "$APP_DIR/Info.plist" 2>/dev/null || true
           /usr/libexec/PlistBuddy -c "Add :UISupportedInterfaceOrientations array" "$APP_DIR/Info.plist"
-          /usr/libexec/PlistBuddy -c "Add :UISupportedInterfaceOrientations:0 string UIInterfaceOrientationLandscapeLeft" "$APP_DIR/Info.plist"
-          /usr/libexec/PlistBuddy -c "Add :UISupportedInterfaceOrientations:1 string UIInterfaceOrientationLandscapeRight" "$APP_DIR/Info.plist"
-
