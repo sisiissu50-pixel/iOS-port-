@@ -90,6 +90,7 @@ jobs:
           UPDATE_URL: ${{ inputs.update_url }}
           DLC_URL: ${{ inputs.dlc_url }}
           MOD_URL: ${{ inputs.mod_url }}
+          DEV: ${{ inputs.device }}
           ALLOW_OTHER_METAL: "1"
         shell: bash
         run: |
@@ -135,6 +136,18 @@ jobs:
               subprocess.run(["unar", "-o", str(w/"mod"), str(next((w/"dl"/"mod_1").rglob("*")))], check=True)
           '
           cd nxnative
+          if [[ "$DEV" == A16* ]]; then
+            python3 -c '
+            import glob
+            bad = ("reactiveMaskTextureUsage", "reactiveTextureUsage", "outputResolutionMotionVectorsEnabled", "colorContentOffset", "depthContentOffset", "motionContentOffset", "reactiveMaskContentOffset", "outputOffset")
+            for p in glob.glob("**/*nvn_mtl.m", recursive=True):
+                lines = open(p, errors="replace").read().splitlines(keepends=True)
+                open(p, "w").write("".join(l[:len(l)-len(l.lstrip())] + "u = sc.reactiveTextureUsage;\n" if "else u = sc.reactiveTextureUsage;" in l else ("// " + l if any(b in l for b in bad) and not l.lstrip().startswith("//") else l) for l in lines))
+            for p in glob.glob("**/*DmGamepad.m", recursive=True):
+                lines = open(p, errors="replace").read().splitlines(keepends=True)
+                open(p, "w").write("".join(("// " + l if "deviceMotionBody" in l and not l.lstrip().startswith("//") else l) for l in lines))
+            '
+          fi
           CHAIN="$(find . -name dmsh_chain.py -type f -print -quit)"
           [[ -n "$CHAIN" ]] && python "$CHAIN" --update-lock && python "$CHAIN" --header || true
           MAIN_TID=$(ls "$G" | grep -oE '0100[0-9A-Fa-f]{12}' | grep -E '000$' | head -n 1 || true)
@@ -185,28 +198,3 @@ jobs:
           /usr/libexec/PlistBuddy -c "Delete :UISupportedInterfaceOrientations" "$APP_DIR/Info.plist" 2>/dev/null || true
           /usr/libexec/PlistBuddy -c "Add :UISupportedInterfaceOrientations array" "$APP_DIR/Info.plist"
           /usr/libexec/PlistBuddy -c "Add :UISupportedInterfaceOrientations:0 string UIInterfaceOrientationLandscapeLeft" "$APP_DIR/Info.plist"
-          /usr/libexec/PlistBuddy -c "Add :UISupportedInterfaceOrientations:1 string UIInterfaceOrientationLandscapeRight" "$APP_DIR/Info.plist"
-
-          TAG=$([[ "$DEV" == A16* ]] && echo "NoBC" || echo "Native")
-          IPA_LITE="$RUNNER_TEMP/NxNative-$TAG-Lite.ipa"
-          (cd "$W/ext" && zip -0 -qr "$IPA_LITE" Payload)
-
-          GF_URL="https://gofile.io"
-          TOKEN="${GOFILE_TOKEN:-}"
-          ARGS=(-sS -f)
-          [[ -n "$TOKEN" ]] && ARGS+=(-H "Authorization: Bearer $TOKEN")
-
-          RESP1=$(curl "${ARGS[@]}" -F "file=@$IPA_LITE" "$GF_URL")
-          LINK1=$(echo "$RESP1" | jq -r '.data.downloadPage // empty')
-          FID=$(echo "$RESP1" | jq -r '.data.parentFolder // empty')
-
-          if [[ -z "$TOKEN" ]]; then
-            GUEST_TOKEN=$(echo "$RESP1" | jq -r '.data.guestToken // empty')
-            [[ -n "$GUEST_TOKEN" ]] && ARGS+=(-H "Authorization: Bearer $GUEST_TOKEN")
-          fi
-
-          for f in "$W/rom_out"/*; do
-            [[ -f "$f" ]] && curl "${ARGS[@]}" -F "folderId=$FID" -F "file=@$f" "$GF_URL" > /dev/null
-          done
-
-          echo "🎉 Gofile Folder Link: $LINK1"
