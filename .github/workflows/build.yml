@@ -1,14 +1,14 @@
-name: NxNative - Separated IPA & Direct ROM Builder
+name: NxNative - Separated IPA & Direct ROM Builder (Full Fixed)
 
 on:
   workflow_dispatch:
     inputs:
       game_url:
-        description: "🔗 ลิงก์เกม (.nsp/.xci/.zip/.rar - หลาย Part คั่นด้วย ,)"
+        description: "🔗 ลิงก์เกม (.nsp/.xci/.nsz/.xcz/.nup/.zip/.rar - หลาย Part คั่นด้วย ,)"
         required: true
         default: ""
       keys_url:
-        description: "🔑 ลิงก์ไฟล์ prod.keys"
+        description: "🔑 ลิงก์ไฟล์ prod.keys (Switch 2 ไม่ต้องใช้ แต่ใส่ไว้กันพลาดได้)"
         required: true
         default: ""
       update_url:
@@ -39,7 +39,7 @@ on:
           - "Balanced (Handheld 0.85x)"
           - "Full Quality (Default)"
       gofile_token:
-        description: "☁️ Gofile Token (ไม่ใส่ก็ได้)"
+        description: "☁️ Gofile Token (ไม่ใส่ก็ได้ ระบบสร้าง Guest Token อัตโนมัติ)"
         required: false
         default: ""
 
@@ -125,7 +125,7 @@ jobs:
                       shutil.copy2(p, g/(p.name if not (g/p.name).exists() else f"{lbl}_{p.name}"))
               else:
                   for i, s in enumerate(files, 1):
-                      shutil.copy2(s, g/(s.name if s.suffix.lower() in {".nsp",".xci",".nsz",".xcz",".nup"} else f"{lbl}_{i}.nsp"))
+                      shutil.copy2(s, g/(s.name if s.suffix.lower() in exts else f"{lbl}_{i}.nsp"))
           dl(os.environ["GAME_URL"], "game"); sep("game")
           dl(os.environ["KEYS_URL"], "keys"); shutil.copy2(next((w/"dl"/"keys_1").rglob("*")), w/"prod.keys")
           for l, k in [("upd","UPDATE_URL"),("dlc","DLC_URL")]:
@@ -135,16 +135,6 @@ jobs:
               subprocess.run(["unar", "-o", str(w/"mod"), str(next((w/"dl"/"mod_1").rglob("*")))], check=True)
           '
           cd nxnative
-          python3 -c '
-          import glob
-          bad = ("reactiveMaskTextureUsage", "reactiveTextureUsage", "outputResolutionMotionVectorsEnabled", "colorContentOffset", "depthContentOffset", "motionContentOffset", "reactiveMaskContentOffset", "outputOffset")
-          for p in glob.glob("**/*nvn_mtl.m", recursive=True):
-              lines = open(p, errors="replace").read().splitlines(keepends=True)
-              open(p, "w").write("".join(l[:len(l)-len(l.lstrip())] + "u = sc.reactiveTextureUsage;\n" if "else u = sc.reactiveTextureUsage;" in l else ("// " + l if any(b in l for b in bad) and not l.lstrip().startswith("//") else l) for l in lines))
-          for p in glob.glob("**/*DmGamepad.m", recursive=True):
-              lines = open(p, errors="replace").read().splitlines(keepends=True)
-              open(p, "w").write("".join(("// " + l if "deviceMotionBody" in l and not l.lstrip().startswith("//") else l) for l in lines))
-          '
           CHAIN="$(find . -name dmsh_chain.py -type f -print -quit)"
           [[ -n "$CHAIN" ]] && python "$CHAIN" --update-lock && python "$CHAIN" --header || true
           MAIN_TID=$(ls "$G" | grep -oE '0100[0-9A-Fa-f]{12}' | grep -E '000$' | head -n 1 || true)
@@ -165,44 +155,58 @@ jobs:
           unzip -q "$OUT" -d "$W/ext"
           APP_DIR=$(find "$W/ext/Payload" -maxdepth 1 -name "*.app" | head -n 1)
 
-          for sub in game rom roms nca nsp xci nsz; do
+          for sub in game rom roms nsp xci nsz xcz nup; do
             if [ -d "$APP_DIR/$sub" ]; then
               find "$APP_DIR/$sub" -type f -exec mv {} "$W/rom_out/" \;
               rm -rf "$APP_DIR/$sub"
             fi
           done
-          find "$APP_DIR" -maxdepth 1 -type f \( -iname "*.img" -o -iname "*.nsp" -o -iname "*.xci" -o -iname "*.nsz" -o -iname "*.nca" -o -iname "*.tik" -o -iname "*.cert" \) -exec mv {} "$W/rom_out/" \;
+          find "$APP_DIR" -maxdepth 1 -type f \( -iname "*.img" -o -iname "*.nsp" -o -iname "*.xci" -o -iname "*.nsz" -o -iname "*.xcz" -o -iname "*.nup" -o -iname "*.tik" -o -iname "*.cert" \) -exec mv {} "$W/rom_out/" \;
 
+          mkdir -p "$APP_DIR/dm"
           {
             [[ "$PRESET" == *"Low RAM"* ]] && echo "DM_ALIAS_SIZE=0x100000000" || echo "DM_ALIAS_SIZE=0x200000000"
             [[ "$DEV" == A16* ]] && printf "DM_PROF_TEX_BC_CPU=1\nDM_DISABLE_BC=1\n"
             [[ "$PRESET" == *"Balanced"* ]] && printf "DM_OPMODE=0\nDM_RENDER_SCALE=0.85\n"
             [[ "$PRESET" == *"Low RAM"* ]] && printf "DM_OPMODE=0\nDM_RENDER_SCALE=0.65\nDM_FPS_TARGET=30\nDM_FPS_LIMIT=30\n"
-          } > "$APP_DIR/env.txt"
+          } > "$APP_DIR/dm/env.txt"
+          cp "$APP_DIR/dm/env.txt" "$APP_DIR/env.txt"
 
           if [ -d "$W/mod" ]; then
-            echo "DM_MODS_DIR=mods" >> "$APP_DIR/env.txt"
+            echo "DM_MODS_DIR=mods" >> "$APP_DIR/dm/env.txt"
+            cp "$APP_DIR/dm/env.txt" "$APP_DIR/env.txt"
             TID=$(ls "$RUNNER_TEMP/g" | grep -oE '0100[0-9A-Fa-f]{12}' | head -n 1 || echo "0100000000000000")
             mkdir -p "$APP_DIR/mods/$TID"
             cp -rn "$W/mod/"* "$APP_DIR/mods/$TID/" || true
           fi
 
           /usr/libexec/PlistBuddy -c "Set :CFBundleDisplayName NxNative BY GAMEDONG" "$APP_DIR/Info.plist" || true
+          /usr/libexec/PlistBuddy -c "Add :UISupportedInterfaceOrientations array" "$APP_DIR/Info.plist" 2>/dev/null || true
+          /usr/libexec/PlistBuddy -c "Delete :UISupportedInterfaceOrientations" "$APP_DIR/Info.plist" 2>/dev/null || true
+          /usr/libexec/PlistBuddy -c "Add :UISupportedInterfaceOrientations array" "$APP_DIR/Info.plist"
+          /usr/libexec/PlistBuddy -c "Add :UISupportedInterfaceOrientations:0 string UIInterfaceOrientationLandscapeLeft" "$APP_DIR/Info.plist"
+          /usr/libexec/PlistBuddy -c "Add :UISupportedInterfaceOrientations:1 string UIInterfaceOrientationLandscapeRight" "$APP_DIR/Info.plist"
+
           TAG=$([[ "$DEV" == A16* ]] && echo "NoBC" || echo "Native")
           IPA_LITE="$RUNNER_TEMP/NxNative-$TAG-Lite.ipa"
           (cd "$W/ext" && zip -0 -qr "$IPA_LITE" Payload)
 
-          GF_HOST="upload.gofile."
-          GF_URL="https://${GF_HOST}io/uploadfile"
+          GF_URL="https://gofile.io"
+          TOKEN="${GOFILE_TOKEN:-}"
           ARGS=(-sS -f)
-          [[ -n "${GOFILE_TOKEN:-}" ]] && ARGS+=(-H "Authorization: Bearer $GOFILE_TOKEN")
+          [[ -n "$TOKEN" ]] && ARGS+=(-H "Authorization: Bearer $TOKEN")
+
           RESP1=$(curl "${ARGS[@]}" -F "file=@$IPA_LITE" "$GF_URL")
           LINK1=$(echo "$RESP1" | jq -r '.data.downloadPage // empty')
           FID=$(echo "$RESP1" | jq -r '.data.parentFolder // empty')
+
+          if [[ -z "$TOKEN" ]]; then
+            GUEST_TOKEN=$(echo "$RESP1" | jq -r '.data.guestToken // empty')
+            [[ -n "$GUEST_TOKEN" ]] && ARGS+=(-H "Authorization: Bearer $GUEST_TOKEN")
+          fi
 
           for f in "$W/rom_out"/*; do
             [[ -f "$f" ]] && curl "${ARGS[@]}" -F "folderId=$FID" -F "file=@$f" "$GF_URL" > /dev/null
           done
 
           echo "🎉 Gofile Folder Link: $LINK1"
-          echo "### 🎉 Gofile Folder Link (Lite IPA + Direct ROMs): $LINK1" >> "$GITHUB_STEP_SUMMARY"
