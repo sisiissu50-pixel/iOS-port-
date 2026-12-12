@@ -3,6 +3,31 @@ name: NxNative - Naruto Storm 4 (iPhone 13) + Mod Support
 on:
   workflow_dispatch:
     inputs:
+      game_url:
+        description: "🔗 ลิงก์เกม Google Drive (.nsp/.xci/.nsz/.zip/.rar)"
+        required: true
+        type: string
+        default: ""
+      keys_url:
+        description: "🔑 ลิงก์ไฟล์ prod.keys บน Google Drive"
+        required: true
+        type: string
+        default: ""
+      update_url:
+        description: "⬆️ ลิงก์ Update (ถ้ามี)"
+        required: false
+        type: string
+        default: ""
+      dlc_url:
+        description: "📦 ลิงก์ DLC (ถ้ามี)"
+        required: false
+        type: string
+        default: ""
+      mod_url:
+        description: "🛠️ ลิงก์ Mod .zip/.rar (ถ้ามี)"
+        required: false
+        type: string
+        default: ""
       device:
         description: "Choose the target device and texture support path"
         required: true
@@ -132,11 +157,11 @@ jobs:
       - name: Download game files, keys, and mods
         if: ${{ !inputs.diagnostics_only }}
         env:
-          GAME_URL: ${{ secrets.Game_URL }}
-          UPDATE_URL: ${{ secrets.Update_URL }}
-          DLC_URL: ${{ secrets.DLC_URL }}
-          KEYS_URL: ${{ secrets.Keys_URL }}
-          MOD_URL: ${{ secrets.Mod_URL }}
+          GAME_URL: ${{ inputs.game_url || secrets.Game_URL }}
+          UPDATE_URL: ${{ inputs.update_url || secrets.Update_URL }}
+          DLC_URL: ${{ inputs.dlc_url || secrets.DLC_URL }}
+          KEYS_URL: ${{ inputs.keys_url || secrets.Keys_URL }}
+          MOD_URL: ${{ inputs.mod_url || secrets.Mod_URL }}
         shell: bash
         run: |
           set -euo pipefail
@@ -163,7 +188,7 @@ jobs:
           query = parse_qs(parsed.query)
           file_id = None
 
-          if parsed.netloc.lower() in ("google.com", "google.com"):
+          if "google" in parsed.netloc.lower():
               match = re.search(r"/file/d/([^/]+)", parsed.path)
               if match:
                   file_id = match.group(1)
@@ -311,7 +336,6 @@ jobs:
           GLPATCH="$RUNNER_TEMP/glpatch"
           mkdir -p "$D" "$GLPATCH"
 
-          # Files of the GL texture patch (kept in this workflow; applied only before run 2)
           cat > "$GLPATCH/nobc_core.h" <<'NOBC_CORE_EOF'
           /* CPU decoders for BC1/BC2/BC3/BC4/BC5 (unsigned). Self contained. */
           static inline void nobc_c565(uint16_t c, uint8_t *o) {
@@ -320,7 +344,6 @@ jobs:
               o[1] = (uint8_t)((g << 2) | (g >> 4));
               o[2] = (uint8_t)((b << 3) | (b >> 2));
           }
-          /* colour block -> 16 RGBA texels; four_color forces the 4-colour mode (BC2/BC3) */
           static void nobc_color_block(const uint8_t *b, uint8_t out[16][4], int four_color) {
               uint16_t c0 = (uint16_t)(b[0] | (b[1] << 8)), c1 = (uint16_t)(b[2] | (b[3] << 8));
               uint32_t bits = (uint32_t)b[4] | ((uint32_t)b[5] << 8) | ((uint32_t)b[6] << 16) | ((uint32_t)b[7] << 24);
@@ -345,7 +368,6 @@ jobs:
                   out[i][0] = s[0]; out[i][1] = s[1]; out[i][2] = s[2]; out[i][3] = s[3];
               }
           }
-          /* 8-byte single channel block (BC3 alpha, BC4, BC5 channel) -> 16 bytes */
           static void nobc_chan_block(const uint8_t *b, uint8_t out[16]) {
               uint8_t a0 = b[0], a1 = b[1], pal[8];
               uint64_t bits = 0;
@@ -359,9 +381,6 @@ jobs:
               }
               for (int i = 0; i < 16; i++) out[i] = pal[(bits >> (3 * i)) & 7];
           }
-          /* kind: 1 = BC1, 2 = BC2, 3 = BC3, 4 = BC4 (R8), 5 = BC5 (RG8).
-             Decodes a w x h region of blocks (pitch = bytes per block row) into tightly packed texels.
-             Texel size: 4, 4, 4, 1, 2. Returns 0 on success, -1 if the kind is not handled. */
           static int nobc_decode_kind(int kind, const uint8_t *src, size_t pitch, uint32_t w, uint32_t h, uint8_t *dst) {
               int bpp = (kind <= 3) ? 4 : (kind == 4 ? 1 : 2);
               int bsz = (kind == 1 || kind == 4) ? 8 : 16;
@@ -426,7 +445,6 @@ jobs:
               }
               return v;
           }
-          // 1..5: BC1..BC5 (decoded); 9: other BC formats (texture made uncompressed and left empty); 0: not a BC format
           static int nobc_kind(MTLPixelFormat pf) {
               switch (pf) {
               case MTLPixelFormatBC1_RGBA: case MTLPixelFormatBC1_RGBA_sRGB: return 1;
@@ -456,7 +474,6 @@ jobs:
           ''' + Path(__file__).with_name("nobc_core.h").read_text() + "\n"
 
           WRAPPER = r'''static void tex_write_raw(tex_t *t, int face, int lv, uint32_t x, uint32_t y, uint32_t z, uint32_t w, uint32_t h, const void *data, size_t pitch);
-          // A texture made uncompressed because the GPU has no BC: the BC blocks given are decoded here first
           static void tex_write(tex_t *t, int face, int lv, uint32_t x, uint32_t y, uint32_t z, uint32_t w, uint32_t h, const void *data, size_t pitch) {
               if (!nobc_tex(t)) { tex_write_raw(t, face, lv, x, y, z, w, h, data, pitch); return; }
               int kind = nobc_kind(g_fmt[t->fmt].pf);
@@ -534,7 +551,6 @@ jobs:
             ROMFS_ARGS=(--romfs separate)
           fi
 
-          # Function to inject extracted mod files into the built IPA
           inject_mod() {
             local ipa_path="$1"
             if [ -n "$(ls -A "$MOD_DIR" 2>/dev/null)" ] && [ -s "$ipa_path" ]; then
