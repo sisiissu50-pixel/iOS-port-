@@ -971,6 +971,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GOFILE_TOKEN: ${{ secrets.GOFILE_TOKEN }}
           UPLOAD_ROMFS: ${{ inputs.gofile_romfs }}
+          REPO_PRIVATE: ${{ github.event.repository.private }}
         shell: bash
         run: |
           set +e
@@ -980,10 +981,18 @@ jobs:
           : > "$LINKS"
 
           # A Gofile link opens for anyone who has it, so the links are only shown for a private repository.
-          PRIVATE="$(gh api "repos/${GITHUB_REPOSITORY}" --jq .private 2>/dev/null)"
+          PRIVATE="${REPO_PRIVATE:-}"
+          if [[ -z "$PRIVATE" ]]; then
+            PRIVATE="$(gh api "repos/${GITHUB_REPOSITORY}" --jq .private 2>/dev/null)"
+          fi
+          SHOW_LINKS=true
           if [[ "$PRIVATE" != "true" ]]; then
-            echo "::warning::Skipped the Gofile upload: this repository is not confirmed private, and the links would show in a public log."
-            exit 0
+            if [[ -z "${GOFILE_TOKEN:-}" ]]; then
+              echo "::warning::Skipped the Gofile upload: this repository is not private, and a link would show in a public log. Make the repository private, or add the GOFILE_TOKEN secret (the files then go to your own Gofile account and no link is printed)."
+              exit 0
+            fi
+            SHOW_LINKS=false
+            echo "Public repository: the files go to your own Gofile account and no link is printed."
           fi
 
           cat > "$RUNNER_TEMP/gofile_json.py" <<'GOFILE_JSON_EOF'
@@ -1040,19 +1049,23 @@ jobs:
             exit 0
           fi
 
-          {
-            echo "## ลิงก์ดาวน์โหลด (Gofile)"
-            echo "ใครมีลิงก์ก็เปิดได้ อย่าแชร์ต่อ"
-            echo
-          } >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
+          if [[ "$SHOW_LINKS" == "true" ]]; then
+            {
+              echo "## ลิงก์ดาวน์โหลด (Gofile)"
+              echo "ใครมีลิงก์ก็เปิดได้ อย่าแชร์ต่อ"
+              echo
+            } >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
+          fi
 
           for F in "${FILES[@]}"; do
             NAME="$(basename "$F")"
             echo "Uploading $NAME ($(wc -c < "$F" | tr -d ' ') bytes) to Gofile..."
             LINK="$(gofile_upload "$F")"
-            if [[ -n "$LINK" ]]; then
+            if [[ -n "$LINK" && "$SHOW_LINKS" == "true" ]]; then
               echo "$NAME: $LINK" | tee -a "$LINKS"
               echo "- $NAME: $LINK" >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
+            elif [[ -n "$LINK" ]]; then
+              echo "$NAME: uploaded to your Gofile account (the link is not printed in a public repository)."
             else
               echo "::warning::The Gofile upload of $NAME failed (see diag/gofile_errors.txt)."
               echo "- $NAME: อัปโหลดไม่สำเร็จ" >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
@@ -1065,6 +1078,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           PUBLISH_ROMFS: ${{ inputs.publish_romfs }}
+          REPO_PRIVATE: ${{ github.event.repository.private }}
         shell: bash
         run: |
           set +e
@@ -1080,6 +1094,17 @@ jobs:
           fi
           if [[ -s "$RUNNER_TEMP/NxNative-plain.ipa" ]] && ! cmp -s "$RUNNER_TEMP/NxNative.ipa" "$RUNNER_TEMP/NxNative-plain.ipa"; then
             cp "$RUNNER_TEMP/NxNative-plain.ipa" "$OUT/NxNative-plain.ipa"
+          fi
+
+          # A release of a public repository is open to everyone, so the IPA and the game image stay out of it.
+          PRIVATE="${REPO_PRIVATE:-}"
+          if [[ -z "$PRIVATE" ]]; then
+            PRIVATE="$(gh api "repos/${GITHUB_REPOSITORY}" --jq .private 2>/dev/null)"
+          fi
+          if [[ "$PRIVATE" != "true" ]]; then
+            rm -f "$OUT/NxNative.ipa" "$OUT/NxNative-plain.ipa"
+            PUBLISH_ROMFS=false
+            echo "::warning::This repository is not private, so the IPA and the game image are NOT put in its release. Make the repository private to get them there."
           fi
 
           find "$RUNNER_TEMP" -path "$OUT" -prune -o -type f -iname '*romfs*' -exec ls -l {} + > "$RUNNER_TEMP/diag/romfs_search.txt" 2>&1
