@@ -1,4 +1,4 @@
-name: NxNative - Game build (iPhone 13) v8
+name: NxNative - Naruto Storm 4 (iPhone 13) v7
 
 on:
   workflow_dispatch:
@@ -12,20 +12,10 @@ on:
           - "iPhone 15 or older (BC fallback)"
           - "iPhone 15 Pro/Pro Max or newer (standard)"
       profile_id:
-        description: "Game title ID (16 hex characters, written in the game file name)"
+        description: "Game title ID (16 hex characters)"
         required: false
         type: string
-        default: "0100FA10190A0000"
-      update_version:
-        description: "Version number of the update file, only if you use one (the number after v in its file name, example: 65536). Empty = the update file keeps its own name"
-        required: false
-        type: string
-        default: ""
-      packer_args:
-        description: "Extra arguments for build_ipa_from_nsp.py (optional, see build_help.txt in the release). Example: --survey-only"
-        required: false
-        type: string
-        default: ""
+        default: "01003F800CF5C000"
       low_memory_mode:
         description: "true = lock handheld mode, no upscale and 30 fps into the app. false = bake none of them, so resolution and fps can be changed in the app"
         required: true
@@ -76,20 +66,24 @@ jobs:
         with:
           path: own_repo
 
-      - name: Save the captured shader zip (optional)
+      - name: Save the captured shader zip
         shell: bash
         run: |
           set -euo pipefail
           ls -la own_repo
+          echo "--- files in the repository ---"
+          git -C own_repo ls-files
           # Also accepts a name with a stray space or prefix, such as " gl_capture.zip".
           SRC="$(find own_repo -maxdepth 1 -type f -name '*gl_capture.zip' | head -n 1)"
           if [[ -z "$SRC" || ! -s "$SRC" ]]; then
-            echo "::warning::No gl_capture.zip in the repository. The build goes on without captured shaders."
-            exit 0
+            echo "::error::gl_capture.zip is not in the branch that was checked out."
+            exit 1
           fi
           echo "using: '$SRC'"
           cp "$SRC" "$RUNNER_TEMP/gl_capture.zip"
-          echo "files in the zip: $(unzip -Z1 "$RUNNER_TEMP/gl_capture.zip" | grep -vc '/$' || true)"
+          COUNT="$(unzip -Z1 "$RUNNER_TEMP/gl_capture.zip" | grep -cE '^[0-9a-f]{16}\.(vert|frag)$' || true)"
+          echo "shader files in the zip: $COUNT"
+          [[ "$COUNT" -eq 387 ]]
 
       - name: Select the newest Xcode 27 available
         shell: bash
@@ -294,8 +288,6 @@ jobs:
           LOW_MEMORY_MODE: ${{ inputs.low_memory_mode }}
           EXTRA_ENV: ${{ inputs.extra_env }}
           PATCH_GL: ${{ inputs.patch_gl_bc }}
-          UPDATE_VERSION: ${{ inputs.update_version }}
-          PACKER_ARGS: ${{ inputs.packer_args }}
           WORKSPACE: ${{ github.workspace }}
         shell: bash
         run: |
@@ -511,29 +503,15 @@ jobs:
           if [[ -f "$GAME_DIR/game.nsp" ]]; then
             mv "$GAME_DIR/game.nsp" "$GAME_DIR/Game [$DM_GAME][v0].nsp"
           fi
-          if [[ -f "$GAME_DIR/game.xci" ]]; then
-            mv "$GAME_DIR/game.xci" "$GAME_DIR/Game [$DM_GAME][v0].xci"
-          fi
           if [[ -f "$GAME_DIR/update.nsp" ]]; then
-            if [[ -n "${UPDATE_VERSION:-}" ]]; then
-              UPD_ID="${DM_GAME%000}800"
-              mv "$GAME_DIR/update.nsp" "$GAME_DIR/Update [$UPD_ID][v${UPDATE_VERSION}].nsp"
-            else
-              echo "::warning::update.nsp keeps its name because update_version is empty."
-            fi
+            UPD_ID="${DM_GAME%000}800"
+            mv "$GAME_DIR/update.nsp" "$GAME_DIR/Update [$UPD_ID][v65536].nsp"
           fi
-          ls -la "$GAME_DIR"
 
           BUILD_SCRIPT="$(find . -maxdepth 5 -name "build_ipa_from_nsp.py" -not -path './own_repo/*' | head -n 1 || true)"
           if [[ -z "$BUILD_SCRIPT" ]]; then
             echo "::error::build_ipa_from_nsp.py was not found in this repository."
             exit 1
-          fi
-
-          EXTRA_ARGS=()
-          if [[ -n "${PACKER_ARGS:-}" ]]; then
-            read -r -a EXTRA_ARGS <<< "$PACKER_ARGS"
-            echo "extra packer arguments: ${EXTRA_ARGS[*]}"
           fi
 
           ROMFS_ARGS=()
@@ -551,7 +529,6 @@ jobs:
               -k "$KEYS" \
               -o "$out" \
               "${ROMFS_ARGS[@]}" \
-              ${EXTRA_ARGS[@]+"${EXTRA_ARGS[@]}"} \
               --env-file "$ENVF" 2>&1 | tee "$RUNNER_TEMP/packer_try.log"
             rc=${PIPESTATUS[0]}
             if [[ "$rc" -ne 0 ]] && grep -q "Metal compiler is not the one the shaders were tested with" "$RUNNER_TEMP/packer_try.log"; then
@@ -561,7 +538,6 @@ jobs:
                 -k "$KEYS" \
                 -o "$out" \
                 "${ROMFS_ARGS[@]}" \
-                ${EXTRA_ARGS[@]+"${EXTRA_ARGS[@]}"} \
                 --env-file "$ENVF" \
                 --allow-other-metal 2>&1 | tee "$RUNNER_TEMP/packer_try.log"
               rc=${PIPESTATUS[0]}
@@ -576,15 +552,22 @@ jobs:
           rm -rf "$CAP_TMP"
           mkdir -p "$CAP_TMP"
           ZIP="$RUNNER_TEMP/gl_capture.zip"
-          CAP_COUNT=0
           echo "working folder: $PWD"
-          if [[ -f "$ZIP" ]]; then
-            unzip -o -q "$ZIP" -d "$CAP_TMP"
-            CAP_COUNT="$(find "$CAP_TMP" -type f ! -path '*/__MACOSX/*' ! -name '._*' | wc -l | tr -d ' ')"
-          else
-            echo "No gl_capture.zip: building without captured shaders."
+          echo "workspace value: $WORKSPACE"
+          ls -l "$ZIP" || true
+          if [[ ! -f "$ZIP" ]]; then
+            echo "::error::$ZIP was not found."
+            exit 1
           fi
-          echo "captured shader files found: $CAP_COUNT" | tee "$D/gl_capture_result.txt"
+          unzip -o -q "$ZIP" -d "$CAP_TMP"
+          echo "files unpacked:"
+          ls "$CAP_TMP" | wc -l
+          CAP_COUNT="$(find "$CAP_TMP" -type f \( -name '*.vert' -o -name '*.frag' \) ! -path '*/__MACOSX/*' ! -name '._*' | wc -l | tr -d ' ')"
+          echo "captured GLSL files found: $CAP_COUNT" | tee "$D/gl_capture_result.txt"
+          if [[ "$CAP_COUNT" -ne 387 ]]; then
+            echo "::error::gl_capture.zip must hold 387 shader files, found $CAP_COUNT."
+            exit 1
+          fi
 
           if [[ "${PATCH_GL:-true}" == "true" ]]; then
             if python "$GLPATCH/apply_gl_nobc.py" dm/gfx/gl/hle_gl.m 2>&1 | tee "$D/gl_nobc_patch.txt"; then
@@ -597,23 +580,16 @@ jobs:
           echo "=== pass 1: extract the game ==="
           if ! run_packer "$OUTPUT"; then
             if [[ "$CAP_COUNT" -eq 0 ]] || ! grep -q "run-time shaders" "$RUNNER_TEMP/packer_try.log"; then
-              echo "::error::The packer stopped and there are no captured shaders to continue with. Send the NxNative-Build-Logs.zip of this run."
               exit 1
             fi
-            # The version folder follows the game's content version, so it is looked up here.
-            VER_DIR="$(ls -d "$GAME_DIR/${DM_GAME}_build/extract"/v* 2>/dev/null | sort -V | tail -n 1 || true)"
-            if [[ -z "$VER_DIR" || ! -d "$VER_DIR" ]]; then
-              echo "::error::No version folder under $GAME_DIR/${DM_GAME}_build/extract was found."
+            VER_DIR="$GAME_DIR/${DM_GAME}_build/extract/v65536"
+            if [[ ! -d "$VER_DIR" ]]; then
+              echo "::error::$VER_DIR was not found."
               exit 1
             fi
-            echo "version folder: $VER_DIR"
             rm -rf "$VER_DIR/gl_capture.partial"
-            mkdir -p "$VER_DIR/glslc_capture"
-            find "$CAP_TMP" -type f ! -path '*/__MACOSX/*' ! -name '._*' -exec cp {} "$VER_DIR/glslc_capture/" \;
-            if find "$CAP_TMP" -type f \( -name '*.vert' -o -name '*.frag' \) | grep -q .; then
-              mkdir -p "$VER_DIR/gl_capture"
-              find "$CAP_TMP" -type f \( -name '*.vert' -o -name '*.frag' \) ! -path '*/__MACOSX/*' ! -name '._*' -exec cp {} "$VER_DIR/gl_capture/" \;
-            fi
+            mkdir -p "$VER_DIR/gl_capture"
+            find "$CAP_TMP" -type f \( -name '*.vert' -o -name '*.frag' \) ! -path '*/__MACOSX/*' ! -name '._*' -exec cp {} "$VER_DIR/gl_capture/" \;
             echo "=== pass 2: build with the captured GL shaders ==="
             run_packer "$OUTPUT"
           fi
