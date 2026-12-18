@@ -48,6 +48,16 @@ on:
         required: true
         type: boolean
         default: false
+      upload_gofile:
+        description: "เมื่อ build เสร็จ ส่ง IPA ขึ้น Gofile แล้วแสดงลิงก์ดาวน์โหลดในหน้าสรุปการรัน (ทำงานเฉพาะ repo แบบ private ลิงก์ Gofile ใครมีก็เปิดได้ อย่าแชร์ต่อ)"
+        required: true
+        type: boolean
+        default: true
+      gofile_romfs:
+        description: "ส่ง RomFS.img (ไฟล์เกม ใหญ่มาก) ขึ้น Gofile เป็นไฟล์เดียวด้วย ไม่ต้องแบ่งส่วน ใช้ได้เมื่อเปิดตัวเลือกด้านบน"
+        required: true
+        type: boolean
+        default: false
       packer_args:
         description: "อาร์กิวเมนต์เพิ่มเติมสำหรับ build_ipa_from_nsp.py (ไม่บังคับ) ดูตัวเลือกได้ใน build_help.txt ของ release"
         required: false
@@ -242,6 +252,26 @@ jobs:
           find . -name '*.swift' -not -path './own_repo/*' -not -path './.git/*' | sort > "$D/swift_files.txt"
           echo "swift files in the source: $(wc -l < "$D/swift_files.txt" | tr -d ' ')"
           ls -la "$OUTD"
+          exit 0
+
+      - name: Show how the game files get onto the phone
+        shell: bash
+        run: |
+          set +e
+          D="$RUNNER_TEMP/diag"
+          mkdir -p "$D"
+          OUTF="$D/push_romfs.txt"
+          : > "$OUTF"
+          F="$(find . -name push_romfs.sh -not -path './own_repo/*' | head -n 1)"
+          if [[ -n "$F" ]]; then
+            echo "----- $F -----" | tee -a "$OUTF"
+            cat "$F" | tee -a "$OUTF"
+          else
+            echo "push_romfs.sh was not found" | tee -a "$OUTF"
+          fi
+          echo "----- places in the source that mention RomFS.img -----" | tee -a "$OUTF"
+          grep -rnE --include='*.swift' --include='*.m' --include='*.mm' --include='*.py' --exclude-dir=own_repo --exclude-dir=.git \
+            'RomFS\.img|romfs\.img' . 2>/dev/null | head -n 40 | tee -a "$OUTF"
           exit 0
 
       - name: Download game files and keys
@@ -935,6 +965,101 @@ jobs:
           ls -la "$D"
           exit 0
 
+      - name: Upload the results to Gofile
+        if: ${{ always() && inputs.upload_gofile }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GOFILE_TOKEN: ${{ secrets.GOFILE_TOKEN }}
+          UPLOAD_ROMFS: ${{ inputs.gofile_romfs }}
+        shell: bash
+        run: |
+          set +e
+          D="$RUNNER_TEMP/diag"
+          mkdir -p "$D"
+          LINKS="$D/gofile_links.txt"
+          : > "$LINKS"
+
+          # A Gofile link opens for anyone who has it, so the links are only shown for a private repository.
+          PRIVATE="$(gh api "repos/${GITHUB_REPOSITORY}" --jq .private 2>/dev/null)"
+          if [[ "$PRIVATE" != "true" ]]; then
+            echo "::warning::Skipped the Gofile upload: this repository is not confirmed private, and the links would show in a public log."
+            exit 0
+          fi
+
+          cat > "$RUNNER_TEMP/gofile_json.py" <<'GOFILE_JSON_EOF'
+          import json, sys
+
+          mode = sys.argv[1]
+          try:
+              d = json.load(sys.stdin)
+              if d.get("status") != "ok":
+                  raise ValueError("not ok")
+              data = d["data"]
+              if mode == "link":
+                  print(data.get("downloadPage") or "https://gofile.io/d/" + data["code"])
+              else:
+                  print(data["servers"][0]["name"])
+          except Exception:
+              print("")
+          GOFILE_JSON_EOF
+
+          gofile_upload() {
+            local file="$1" resp link server attempt
+            local auth=()
+            if [[ -n "${GOFILE_TOKEN:-}" ]]; then
+              auth=(-H "Authorization: Bearer ${GOFILE_TOKEN}" -F "token=${GOFILE_TOKEN}")
+            fi
+            for attempt in 1 2 3; do
+              resp="$(curl -sS ${auth[@]+"${auth[@]}"} -F "file=@${file}" "https://upload.gofile.io/uploadfile" 2>>"$D/gofile_errors.txt")"
+              link="$(printf '%s' "$resp" | python3 "$RUNNER_TEMP/gofile_json.py" link)"
+              if [[ -n "$link" ]]; then echo "$link"; return 0; fi
+              # The older way: ask for a server, then upload to it.
+              server="$(curl -sS "https://api.gofile.io/servers" 2>>"$D/gofile_errors.txt" | python3 "$RUNNER_TEMP/gofile_json.py" server)"
+              if [[ -n "$server" ]]; then
+                resp="$(curl -sS ${auth[@]+"${auth[@]}"} -F "file=@${file}" "https://${server}.gofile.io/uploadFile" 2>>"$D/gofile_errors.txt")"
+                link="$(printf '%s' "$resp" | python3 "$RUNNER_TEMP/gofile_json.py" link)"
+                if [[ -n "$link" ]]; then echo "$link"; return 0; fi
+              fi
+              echo "Gofile upload attempt $attempt failed. Answer: ${resp:0:200}" >&2
+              sleep $((attempt * 30))
+            done
+            return 1
+          }
+
+          FILES=()
+          IPA="$RUNNER_TEMP/NxNative.ipa"
+          PLAIN="$RUNNER_TEMP/NxNative-plain.ipa"
+          if [[ -s "$IPA" ]]; then FILES+=("$IPA"); fi
+          if [[ -s "$PLAIN" ]] && ! cmp -s "$IPA" "$PLAIN"; then FILES+=("$PLAIN"); fi
+          if [[ "${UPLOAD_ROMFS:-false}" == "true" ]]; then
+            ROMFS="$(find "$RUNNER_TEMP" -type f \( -iname 'RomFS.img' -o -iname 'romfs*.img' \) 2>/dev/null | head -n 1)"
+            if [[ -n "$ROMFS" ]]; then FILES+=("$ROMFS"); else echo "RomFS.img was not found."; fi
+          fi
+          if [[ ${#FILES[@]} -eq 0 ]]; then
+            echo "Nothing to upload."
+            exit 0
+          fi
+
+          {
+            echo "## ลิงก์ดาวน์โหลด (Gofile)"
+            echo "ใครมีลิงก์ก็เปิดได้ อย่าแชร์ต่อ"
+            echo
+          } >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
+
+          for F in "${FILES[@]}"; do
+            NAME="$(basename "$F")"
+            echo "Uploading $NAME ($(wc -c < "$F" | tr -d ' ') bytes) to Gofile..."
+            LINK="$(gofile_upload "$F")"
+            if [[ -n "$LINK" ]]; then
+              echo "$NAME: $LINK" | tee -a "$LINKS"
+              echo "- $NAME: $LINK" >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
+            else
+              echo "::warning::The Gofile upload of $NAME failed (see diag/gofile_errors.txt)."
+              echo "- $NAME: อัปโหลดไม่สำเร็จ" >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
+            fi
+          done
+          exit 0
+
       - name: Publish results to a private release (no artifact quota)
         if: always()
         env:
@@ -945,7 +1070,10 @@ jobs:
           set +e
           shopt -s nullglob
           OUT="$RUNNER_TEMP/release-files"
-          mkdir -p "$OUT"
+          PARTS="$RUNNER_TEMP/romfs-parts"
+          mkdir -p "$OUT" "$PARTS" "$RUNNER_TEMP/diag"
+          # The tag has to be new every run, or the release cannot be created.
+          TAG="build-${GITHUB_RUN_ID}"
 
           if [[ -s "$RUNNER_TEMP/NxNative.ipa" ]]; then
             cp "$RUNNER_TEMP/NxNative.ipa" "$OUT/NxNative.ipa"
@@ -954,28 +1082,7 @@ jobs:
             cp "$RUNNER_TEMP/NxNative-plain.ipa" "$OUT/NxNative-plain.ipa"
           fi
 
-          # RomFS.img (separate RomFS build). GitHub allows at most 2 GiB per release file,
-          # so a bigger image is cut into 1900 MiB parts. Join them again with:
-          #   Mac/Linux: cat RomFS.img.part-* > RomFS.img
-          #   Windows:   copy /b RomFS.img.part-aa+RomFS.img.part-ab+... RomFS.img
-          mkdir -p "$RUNNER_TEMP/diag"
           find "$RUNNER_TEMP" -path "$OUT" -prune -o -type f -iname '*romfs*' -exec ls -l {} + > "$RUNNER_TEMP/diag/romfs_search.txt" 2>&1
-          if [[ "${PUBLISH_ROMFS:-false}" == "true" ]]; then
-            ROMFS="$(find "$RUNNER_TEMP" -path "$OUT" -prune -o -type f \( -iname 'RomFS.img' -o -iname 'romfs*.img' \) -print 2>/dev/null | head -n 1)"
-            if [[ -n "$ROMFS" ]]; then
-              echo "RomFS found: $ROMFS"
-              RSIZE="$(wc -c < "$ROMFS" | tr -d ' ')"
-              echo "RomFS size: $RSIZE bytes"
-              shasum -a 256 "$ROMFS" | awk '{print $1 "  RomFS.img"}' > "$OUT/RomFS.sha256.txt"
-              if [[ "$RSIZE" -gt 2000000000 ]]; then
-                split -b 1900m "$ROMFS" "$OUT/RomFS.img.part-" && rm -f "$ROMFS"
-              else
-                mv "$ROMFS" "$OUT/RomFS.img"
-              fi
-            else
-              echo "RomFS.img was not found (see diag/romfs_search.txt)"
-            fi
-          fi
 
           if [[ -d "$RUNNER_TEMP/diag" ]]; then
             (cd "$RUNNER_TEMP" && zip -qr "$OUT/NxNative-Diagnostics.zip" diag)
@@ -990,15 +1097,89 @@ jobs:
             zip -qr "$OUT/NxNative-Build-Logs.zip" "${LOG_ITEMS[@]}"
           fi
 
+          # 1) The small files first, so the IPA is never lost to a problem with the big image.
           ls -lh "$OUT"
           if [[ -n "$(ls -A "$OUT")" ]]; then
-            TAG="build-${GITHUB_RUN_NUMBER}"
             gh release create "$TAG" "$OUT"/* \
               --repo "$GITHUB_REPOSITORY" \
-              --title "Build ${GITHUB_RUN_NUMBER}" \
-              --notes "Private build output (IPA, diagnostics, logs)"
+              --title "Build ${GITHUB_RUN_NUMBER} (run ${GITHUB_RUN_ID})" \
+              --notes "Private build output (IPA, diagnostics, logs). The game image, if published, is in RomFS.img.part-* files."
+            if [[ $? -ne 0 ]]; then
+              echo "::warning::The release could not be created."
+            fi
           else
             echo "Nothing to publish."
+          fi
+
+          # 2) The game image (RomFS.img): cut into 1900 MiB parts, one part at a time:
+          #    write a part, upload it, delete it. Only about 2 GB of extra disk is used.
+          if [[ "${PUBLISH_ROMFS:-false}" == "true" ]]; then
+            ROMFS="$(find "$RUNNER_TEMP" -path "$OUT" -prune -o -type f \( -iname 'RomFS.img' -o -iname 'romfs*.img' \) -print 2>/dev/null | head -n 1)"
+            if [[ -z "$ROMFS" ]]; then
+              echo "RomFS.img was not found (see diag/romfs_search.txt)"
+            else
+              echo "RomFS found: $ROMFS ($(wc -c < "$ROMFS" | tr -d ' ') bytes)"
+              # Free the disk: the game package and the leftovers of the extraction are not needed any more.
+              rm -rf "$RUNNER_TEMP/nxnative"
+              rm -f "$RUNNER_TEMP"/GameFiles/*.xci "$RUNNER_TEMP"/GameFiles/*.nsp "$RUNNER_TEMP"/GameFiles/*.xcz "$RUNNER_TEMP"/GameFiles/*.nsz
+              for d in "$RUNNER_TEMP"/GameFiles/*_build/extract/*/; do
+                find "$d" -mindepth 1 -maxdepth 1 ! -name 'RomFS.img' ! -name 'icon.jpg' -exec rm -rf {} + 2>/dev/null
+              done
+              df -h "$RUNNER_TEMP" || true
+              python3 - "$ROMFS" "$PARTS" "$TAG" "$GITHUB_REPOSITORY" <<'ROMFS_UP_EOF'
+          import hashlib, os, subprocess, sys, time
+
+          img, outdir, tag, repo = sys.argv[1:5]
+          CH = int(os.environ.get("NXN_PART_BYTES", 1900 * 1024 * 1024))
+
+          def name(i):
+              return "RomFS.img.part-" + chr(97 + i // 26) + chr(97 + i % 26)
+
+          def upload(path):
+              for attempt in (1, 2, 3):
+                  r = subprocess.run(["gh", "release", "upload", tag, path, "--repo", repo, "--clobber"])
+                  if r.returncode == 0:
+                      return True
+                  print(f"upload failed (attempt {attempt}), retrying", flush=True)
+                  time.sleep(20 * attempt)
+              return False
+
+          h = hashlib.sha256()
+          ok = True
+          count = 0
+          with open(img, "rb") as f:
+              while True:
+                  part = os.path.join(outdir, name(count))
+                  n = 0
+                  with open(part, "wb") as o:
+                      left = CH
+                      while left > 0:
+                          b = f.read(min(left, 64 * 1024 * 1024))
+                          if not b:
+                              break
+                          o.write(b); h.update(b)
+                          left -= len(b); n += len(b)
+                  if n == 0:
+                      os.remove(part)
+                      break
+                  print(f"{name(count)}: {n:,} bytes, uploading...", flush=True)
+                  good = upload(part)
+                  os.remove(part)
+                  if not good:
+                      ok = False
+                      print(f"::error::Upload of {name(count)} failed", flush=True)
+                      break
+                  count += 1
+                  if n < CH:
+                      break
+          if ok:
+              sha = os.path.join(outdir, "RomFS.sha256.txt")
+              with open(sha, "w") as o:
+                  o.write(f"{h.hexdigest()}  RomFS.img\n")
+              upload(sha)
+          print(f"RomFS parts uploaded: {count}, complete: {ok}", flush=True)
+          ROMFS_UP_EOF
+            fi
           fi
           exit 0
 
