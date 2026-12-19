@@ -1,4 +1,4 @@
-name: NxNative - Naruto x Boruto Storm Connections (iPhone 13) v8
+name: NxNative - Naruto x Boruto Storm Connections (iPhone 13) v9
 
 on:
   workflow_dispatch:
@@ -15,7 +15,7 @@ on:
         description: "Game title ID (16 hex characters)"
         required: false
         type: string
-        default: "0100FA10190A0000"
+        default: "0100D2D0190A4000"
       low_memory_mode:
         description: "true = lock handheld mode, no upscale and 30 fps into the app. false = bake none of them, so resolution and fps can be changed in the app"
         required: true
@@ -24,6 +24,15 @@ on:
         options:
           - "true"
           - "false"
+      bc_astc_mode:
+        description: "How BC textures are stored on iPhone 13 (no BC support). bc1 = only BC1 as ASTC, BC2/BC3 kept full quality (fixes missing sky/alpha, a bit more RAM). all = BC1-3 as ASTC (least RAM, alpha can break). 0 = nothing as ASTC (best picture, most RAM, may crash)"
+        required: true
+        type: choice
+        default: "bc1"
+        options:
+          - "bc1"
+          - "all"
+          - "0"
       patch_gl_bc:
         description: "Patch the GL texture code so GPUs without BC (A15 and older) decode BC1-BC5 on the CPU"
         required: true
@@ -291,6 +300,7 @@ jobs:
           LOW_MEMORY_MODE: ${{ inputs.low_memory_mode }}
           EXTRA_ENV: ${{ inputs.extra_env }}
           PATCH_GL: ${{ inputs.patch_gl_bc }}
+          BC_ASTC_MODE: ${{ inputs.bc_astc_mode }}
           WORKSPACE: ${{ github.workspace }}
         shell: bash
         run: |
@@ -482,9 +492,9 @@ jobs:
           NOBC_PATCH_PY_EOF
 
           cat <<'EOF' > "$ENVF"
-          DM_PROF_TEX_BC_CPU=1
           DM_SHOW_FPS=1
           EOF
+          echo "DM_NO_BC_ASTC=${BC_ASTC_MODE:-bc1}" >> "$ENVF"
 
           if [[ "${LOW_MEMORY_MODE:-false}" == "true" ]]; then
             cat <<'EOF' >> "$ENVF"
@@ -513,7 +523,7 @@ jobs:
           fi
           if [[ -f "$GAME_DIR/update.nsp" ]]; then
             UPD_ID="${DM_GAME%000}800"
-            mv "$GAME_DIR/update.nsp" "$GAME_DIR/Update [$UPD_ID][v65536].nsp"
+            mv "$GAME_DIR/update.nsp" "$GAME_DIR/Update [$UPD_ID][v720896].nsp"
           fi
 
           BUILD_SCRIPT="$(find . -maxdepth 5 -name "build_ipa_from_nsp.py" -not -path './own_repo/*' | head -n 1 || true)"
@@ -590,17 +600,18 @@ jobs:
             if [[ "$CAP_COUNT" -eq 0 ]] || ! grep -q "run-time shaders" "$RUNNER_TEMP/packer_try.log"; then
               exit 1
             fi
-            # Version folder: v0 for a game without update, v65536 when an update was given.
+            # The packer names the build folder after the title ID it reads from the game files,
+            # so look for it instead of trusting the profile_id input or the file name.
+            # v720896 = update 1.7.1 (the tested profile), v0 = base game only.
             VER_DIR=""
-            for v in v65536 v0; do
-              if [[ -d "$GAME_DIR/${DM_GAME}_build/extract/$v" ]]; then
-                VER_DIR="$GAME_DIR/${DM_GAME}_build/extract/$v"
-                break
-              fi
+            for v in v720896 v65536 v0; do
+              for cand in "$GAME_DIR"/*_build/extract/$v; do
+                if [[ -d "$cand" ]]; then VER_DIR="$cand"; break 2; fi
+              done
             done
             if [[ -z "$VER_DIR" ]]; then
-              echo "::error::No extract/v65536 or extract/v0 folder was found under ${DM_GAME}_build."
-              ls -R "$GAME_DIR/${DM_GAME}_build" 2>/dev/null | head -n 80 || true
+              echo "::error::No *_build/extract/v720896, v65536 or v0 folder was found."
+              ls -R "$GAME_DIR" 2>/dev/null | head -n 80 || true
               exit 1
             fi
             echo "using extract folder: $VER_DIR"
