@@ -1,50 +1,80 @@
-name: NxNative - Naruto x Boruto Storm Connections (iPhone 13) v11
+name: NxNative สร้าง IPA (ทุกเกม เมนูไทย)
 
 on:
   workflow_dispatch:
     inputs:
       device:
-        description: "Choose the target device and texture support path"
+        description: "เลือกรุ่นอุปกรณ์และวิธีจัดการเท็กซ์เจอร์ (iPhone 15 ลงไป เช่น iPhone 14 Pro Max ให้เลือก BC fallback)"
         required: true
         type: choice
-        default: "iPhone 15 or older (BC fallback)"
+        default: "iPhone 15 หรือรุ่นเก่ากว่า (BC fallback)"
         options:
-          - "iPhone 15 or older (BC fallback)"
-          - "iPhone 15 Pro/Pro Max or newer (standard)"
+          - "iPhone 15 หรือรุ่นเก่ากว่า (BC fallback)"
+          - "iPhone 15 Pro/Pro Max หรือใหม่กว่า (มาตรฐาน)"
       profile_id:
-        description: "Game title ID (16 hex characters)"
+        description: "Title ID ของเกมที่จะ build (ตัวอักษร hex 16 ตัว เขียนอยู่ในชื่อไฟล์ .nsp เช่น 01003F800CF5C000)"
+        required: true
+        type: string
+      game_url:
+        description: "ลิงก์ Google Drive ของเกม (ไม่บังคับ) เว้นว่าง = ใช้ secret Game_URL ลิงก์ที่พิมพ์ที่นี่จะเห็นในหน้ารัน ควรใช้ repo แบบ private"
         required: false
         type: string
-        default: "0100D2D0190A4000"
+        default: ""
+      update_url:
+        description: "ลิงก์ Google Drive ของอัปเดตเกม (ไม่บังคับ) เว้นว่าง = ใช้ secret Update_URL"
+        required: false
+        type: string
+        default: ""
+      dlc_url:
+        description: "ลิงก์ Google Drive ของ DLC (ไม่บังคับ) เว้นว่าง = ใช้ secret DLC_URL"
+        required: false
+        type: string
+        default: ""
       low_memory_mode:
-        description: "true = lock handheld mode, no upscale and 30 fps into the app. false = bake none of them, so resolution and fps can be changed in the app"
+        description: "true = ล็อกโหมดพกพา ไม่อัปสเกล และ 30 fps ไว้ในแอป / false = ไม่ล็อก ปรับความละเอียดและเฟรมเรตในแอปได้"
         required: true
         type: choice
         default: "false"
         options:
           - "true"
           - "false"
-      bc_astc_mode:
-        description: "How BC textures are stored on iPhone 13 (no BC support). bc1 = only BC1 as ASTC, BC2/BC3 kept full quality (fixes missing sky/alpha, a bit more RAM). all = BC1-3 as ASTC (least RAM, alpha can break). 0 = nothing as ASTC (best picture, most RAM, may crash)"
-        required: true
-        type: choice
-        default: "bc1"
-        options:
-          - "bc1"
-          - "all"
-          - "0"
       patch_gl_bc:
-        description: "Patch the GL texture code so GPUs without BC (A15 and older) decode BC1-BC5 on the CPU"
+        description: "แพตช์โค้ดเท็กซ์เจอร์ GL ให้ GPU ที่ไม่มี BC (A15 และรุ่นเก่ากว่า) ถอดรหัส BC1-BC5 ด้วย CPU"
         required: true
         type: boolean
         default: true
       publish_romfs:
-        description: "Also publish RomFS.img in the release (split into 1.9 GB parts because GitHub allows 2 GB per file)"
+        description: "เผยแพร่ RomFS.img ใน release ด้วย (แบ่งเป็นส่วนละ 1.9 GB เพราะ GitHub จำกัดไฟล์ละ 2 GB)"
         required: true
         type: boolean
         default: false
+      upload_gofile:
+        description: "เมื่อ build เสร็จ ส่ง IPA ขึ้น Gofile แล้วแสดงลิงก์ดาวน์โหลดในหน้าสรุปการรัน (ทำงานเฉพาะ repo แบบ private ลิงก์ Gofile ใครมีก็เปิดได้ อย่าแชร์ต่อ)"
+        required: true
+        type: boolean
+        default: true
+      gofile_romfs:
+        description: "ส่ง RomFS.img (ไฟล์เกม ใหญ่มาก) ขึ้น Gofile เป็นไฟล์เดียวด้วย ไม่ต้องแบ่งส่วน ใช้ได้เมื่อเปิดตัวเลือกด้านบน"
+        required: true
+        type: boolean
+        default: false
+      packer_args:
+        description: "อาร์กิวเมนต์เพิ่มเติมสำหรับ build_ipa_from_nsp.py (ไม่บังคับ) ดูตัวเลือกได้ใน build_help.txt ของ release"
+        required: false
+        type: string
+        default: ""
+      skip_glslc_capture:
+        description: "แพตช์ packer ให้ทำต่อเมื่อการเก็บ shader ตอนรันได้ 0 ตัว (Mac เสมือนของ GitHub ไม่มี Metal 4) เกมจะไม่มี shader ที่เก็บไว้และอาจไม่แสดงภาพ"
+        required: true
+        type: boolean
+        default: true
+      thai_menu:
+        description: "ทำเมนูในแอปเป็นภาษาไทย: แปลชื่อตัวเลือก คำอธิบาย และค่าให้เลือก ข้อความที่ยังไม่มีคำแปลจะคงเป็นอังกฤษ"
+        required: true
+        type: boolean
+        default: true
       extra_env:
-        description: "Optional extra DM_ settings baked into the app, separated by semicolons (example: DM_PSO_PREBUILD=0;DM_FPS_TARGET=30)"
+        description: "ตัวแปร DM_ เพิ่มเติมที่ฝังในแอป (ไม่บังคับ) คั่นด้วย ; เช่น DM_PSO_PREBUILD=0;DM_FPS_TARGET=30"
         required: false
         type: string
         default: ""
@@ -58,24 +88,38 @@ jobs:
     timeout-minutes: 360
 
     steps:
+      - name: Check the title ID
+        env:
+          PROFILE_ID: ${{ inputs.profile_id }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ ! "$PROFILE_ID" =~ ^[0-9A-Fa-f]{16}$ ]]; then
+            echo "::error::profile_id must be the game's 16 hex character title ID."
+            exit 1
+          fi
+          echo "title ID: $PROFILE_ID"
+
       - name: Checkout BC fallback version
-        if: inputs.device == 'iPhone 15 or older (BC fallback)'
+        if: inputs.device == 'iPhone 15 หรือรุ่นเก่ากว่า (BC fallback)'
         uses: actions/checkout@v4
         with:
           repository: mianmuhammadse/nxnative
 
       - name: Checkout standard nxnative version
-        if: inputs.device == 'iPhone 15 Pro/Pro Max or newer (standard)'
+        if: inputs.device == 'iPhone 15 Pro/Pro Max หรือใหม่กว่า (มาตรฐาน)'
         uses: actions/checkout@v4
         with:
           repository: LNPANDY/NX2Apple
 
-      - name: Checkout this repository (for the captured GL shader files)
+      - name: Checkout this repository (for the captured shader files, if any)
         uses: actions/checkout@v4
         with:
           path: own_repo
 
-      - name: Save the captured shader zip
+      - name: Save the captured shader zip (optional)
+        env:
+          PROFILE_ID: ${{ inputs.profile_id }}
         shell: bash
         run: |
           set -euo pipefail
@@ -83,19 +127,21 @@ jobs:
           echo "--- files in the repository ---"
           git -C own_repo ls-files
           # Also accepts a name with a stray space or prefix, such as " gl_capture.zip".
-          SRC="$(find own_repo -maxdepth 1 -type f -name '*gl_capture.zip' | head -n 1)"
+          SRC="$(find own_repo -maxdepth 1 -type f -name "*${PROFILE_ID}*gl_capture.zip" | head -n 1)"
+          if [[ -z "$SRC" ]]; then
+            SRC="$(find own_repo -maxdepth 1 -type f -name '*gl_capture.zip' | head -n 1)"
+            if [[ -n "$SRC" ]]; then
+              echo "::warning::Using a generic gl_capture.zip. Name it ${PROFILE_ID}_gl_capture.zip to tie it to this game."
+            fi
+          fi
           if [[ -z "$SRC" || ! -s "$SRC" ]]; then
-            echo "::error::gl_capture.zip is not in the branch that was checked out."
-            exit 1
+            echo "::warning::No gl_capture.zip in the repository. The build goes on without captured shaders."
+            exit 0
           fi
           echo "using: '$SRC'"
           cp "$SRC" "$RUNNER_TEMP/gl_capture.zip"
-          COUNT="$(unzip -Z1 "$RUNNER_TEMP/gl_capture.zip" | grep -cE '^[0-9a-f]{16}\.(vert|frag)$' || true)"
-          echo "shader files in the zip: $COUNT"
-          if [[ "$COUNT" -lt 1 ]]; then
-            echo "::error::gl_capture.zip holds no shader files (<16 hex>.vert/.frag)."
-            exit 1
-          fi
+          COUNT="$(unzip -Z1 "$RUNNER_TEMP/gl_capture.zip" | grep -vE '/$' | wc -l | tr -d ' ')"
+          echo "files in the zip: $COUNT"
 
       - name: Select the newest Xcode 27 available
         shell: bash
@@ -143,6 +189,8 @@ jobs:
           echo "build script: $BUILD_SCRIPT" | tee "$D/build_script.txt"
           if [[ -n "$BUILD_SCRIPT" ]]; then
             python "$BUILD_SCRIPT" --help > "$D/build_help.txt" 2>&1 || true
+            echo "--- packer options that mention capture / shaders / skip ---"
+            grep -nEi 'capture|glslc|shader|skip|provisional' "$D/build_help.txt" | tee "$D/build_help_shader_lines.txt" || true
           fi
           git log -1 --format='%H %cd' > "$D/source_commit.txt" 2>&1 || true
           { xcodebuild -version; xcrun metal --version; } > "$D/tools.txt" 2>&1 || true
@@ -150,11 +198,87 @@ jobs:
           ls -la own_repo > "$D/own_repo_listing.txt" 2>&1 || true
           cat "$D/own_repo_listing.txt"
 
+      - name: Show the packer code that stops on the shader capture
+        shell: bash
+        run: |
+          set +e
+          D="$RUNNER_TEMP/diag"
+          mkdir -p "$D"
+          OUTF="$D/capture_code.txt"
+          : > "$OUTF"
+          for PAT in "will not get further" "captured only" "booting the game in the Mac host" "run-time shaders"; do
+            grep -rn --include='*.py' -F "$PAT" scripts dm 2>/dev/null | head -n 5 >> "$OUTF"
+          done
+          echo "=== places in the code ===" | tee -a "$OUTF" >/dev/null
+          cat "$OUTF"
+          # print 45 lines around each place of the first two messages
+          for PAT in "will not get further" "captured only"; do
+            grep -rln --include='*.py' -F "$PAT" scripts dm 2>/dev/null | head -n 2 | while read -r F; do
+              L="$(grep -n -F "$PAT" "$F" | head -n 1 | cut -d: -f1)"
+              S=$(( L > 45 ? L - 45 : 1 ))
+              echo "----- $F lines $S-$(( L + 20 )) -----" | tee -a "$D/capture_code.txt"
+              sed -n "${S},$(( L + 20 ))p" "$F" | tee -a "$D/capture_code.txt"
+            done
+          done
+          exit 0
+
+      - name: List the texts the app draws itself (for the Thai translation)
+        shell: bash
+        run: |
+          set +e
+          D="$RUNNER_TEMP/diag"
+          mkdir -p "$D"
+          grep -rhoE --include='*.swift' --exclude-dir=own_repo --exclude-dir=.git \
+            '(Text|Button|Label|Section|Toggle|Picker|TextField|Link|navigationTitle)\("[^"]+"' . 2>/dev/null \
+            | sort -u > "$D/ui_literals.txt"
+          echo "UI texts found in the source: $(wc -l < "$D/ui_literals.txt" | tr -d ' ')"
+          head -n 200 "$D/ui_literals.txt"
+          exit 0
+
+      - name: Save the launcher screen code (for the theme work)
+        shell: bash
+        run: |
+          set +e
+          D="$RUNNER_TEMP/diag"
+          OUTD="$D/ui_source"
+          mkdir -p "$OUTD"
+          grep -rlE --include='*.swift' --exclude-dir=own_repo --exclude-dir=.git \
+            'struct (LauncherView|SettingLine|RowLabel|InfoButton)' . 2>/dev/null | sort -u > "$D/ui_files.txt"
+          echo "launcher screen files:"
+          cat "$D/ui_files.txt"
+          while read -r F; do
+            [[ -n "$F" ]] && cp "$F" "$OUTD/$(echo "$F" | sed 's|^\./||; s|/|__|g')"
+          done < "$D/ui_files.txt"
+          find . -name '*.swift' -not -path './own_repo/*' -not -path './.git/*' | sort > "$D/swift_files.txt"
+          echo "swift files in the source: $(wc -l < "$D/swift_files.txt" | tr -d ' ')"
+          ls -la "$OUTD"
+          exit 0
+
+      - name: Show how the game files get onto the phone
+        shell: bash
+        run: |
+          set +e
+          D="$RUNNER_TEMP/diag"
+          mkdir -p "$D"
+          OUTF="$D/push_romfs.txt"
+          : > "$OUTF"
+          F="$(find . -name push_romfs.sh -not -path './own_repo/*' | head -n 1)"
+          if [[ -n "$F" ]]; then
+            echo "----- $F -----" | tee -a "$OUTF"
+            cat "$F" | tee -a "$OUTF"
+          else
+            echo "push_romfs.sh was not found" | tee -a "$OUTF"
+          fi
+          echo "----- places in the source that mention RomFS.img -----" | tee -a "$OUTF"
+          grep -rnE --include='*.swift' --include='*.m' --include='*.mm' --include='*.py' --exclude-dir=own_repo --exclude-dir=.git \
+            'RomFS\.img|romfs\.img' . 2>/dev/null | head -n 40 | tee -a "$OUTF"
+          exit 0
+
       - name: Download game files and keys
         env:
-          GAME_URL: ${{ secrets.Game_URL }}
-          UPDATE_URL: ${{ secrets.Update_URL }}
-          DLC_URL: ${{ secrets.DLC_URL }}
+          GAME_URL: ${{ inputs.game_url != '' && inputs.game_url || secrets.Game_URL }}
+          UPDATE_URL: ${{ inputs.update_url != '' && inputs.update_url || secrets.Update_URL }}
+          DLC_URL: ${{ inputs.dlc_url != '' && inputs.dlc_url || secrets.DLC_URL }}
           KEYS_URL: ${{ secrets.Keys_URL }}
         shell: bash
         run: |
@@ -293,14 +417,16 @@ jobs:
           df -h "$RUNNER_TEMP" || true
           ls -la "$GAME_DIR"
 
-      - name: Build unsigned IPA for iPhone 13 (separate RomFS, GL shaders, BC patch for GL)
+      - name: Build unsigned IPA (separate RomFS, GL shaders, BC patch for GL)
         env:
           DM_GAME: ${{ inputs.profile_id }}
           DM_COPY_ROMFS: "NO"
           LOW_MEMORY_MODE: ${{ inputs.low_memory_mode }}
           EXTRA_ENV: ${{ inputs.extra_env }}
+          PACKER_ARGS: ${{ inputs.packer_args }}
+          SKIP_GLSLC: ${{ inputs.skip_glslc_capture }}
+          THAI_MENU: ${{ inputs.thai_menu }}
           PATCH_GL: ${{ inputs.patch_gl_bc }}
-          BC_ASTC_MODE: ${{ inputs.bc_astc_mode }}
           WORKSPACE: ${{ github.workspace }}
         shell: bash
         run: |
@@ -492,9 +618,9 @@ jobs:
           NOBC_PATCH_PY_EOF
 
           cat <<'EOF' > "$ENVF"
+          DM_PROF_TEX_BC_CPU=1
           DM_SHOW_FPS=1
           EOF
-          echo "DM_NO_BC_ASTC=${BC_ASTC_MODE:-bc1}" >> "$ENVF"
 
           if [[ "${LOW_MEMORY_MODE:-false}" == "true" ]]; then
             cat <<'EOF' >> "$ENVF"
@@ -513,17 +639,12 @@ jobs:
           echo "--- env baked into the app ---"
           cat "$ENVF"
 
-          # Name the packages the way the packer expects (Title ID + version).
-          # Game: .nsp or .xci. Update ID = title ID with the last three digits 000 -> 800.
           if [[ -f "$GAME_DIR/game.nsp" ]]; then
             mv "$GAME_DIR/game.nsp" "$GAME_DIR/Game [$DM_GAME][v0].nsp"
           fi
-          if [[ -f "$GAME_DIR/game.xci" ]]; then
-            mv "$GAME_DIR/game.xci" "$GAME_DIR/Game [$DM_GAME][v0].xci"
-          fi
           if [[ -f "$GAME_DIR/update.nsp" ]]; then
             UPD_ID="${DM_GAME%000}800"
-            mv "$GAME_DIR/update.nsp" "$GAME_DIR/Update [$UPD_ID][v720896].nsp"
+            mv "$GAME_DIR/update.nsp" "$GAME_DIR/Update [$UPD_ID][v65536].nsp"
           fi
 
           BUILD_SCRIPT="$(find . -maxdepth 5 -name "build_ipa_from_nsp.py" -not -path './own_repo/*' | head -n 1 || true)"
@@ -532,20 +653,91 @@ jobs:
             exit 1
           fi
 
-          # This game is a JPN dump (base title ID differs from the registered profile), so the packer
-          # derives a profile and, by default, drops gl_capture.tsv from it. Without that list it never
-          # translates the GL shaders (black sky, no gl_shaders.tsv in the app). Keep the list.
-          sed -i "s/'vk_capture.tsv', 'gl_capture.tsv', 'patches.py'/'vk_capture.tsv', 'patches.py'/" "$BUILD_SCRIPT"
-          if grep -E "^DERIVED_SKIP" "$BUILD_SCRIPT" | grep -q "gl_capture.tsv"; then
-            echo "::warning::could not patch DERIVED_SKIP: the derived profile will not keep gl_capture.tsv"
-            echo "packer patch (keep gl_capture.tsv): NOT applied" >> "$D/gl_capture_result.txt"
-          else
-            echo "packer patch (keep gl_capture.tsv): applied" >> "$D/gl_capture_result.txt"
+          # Let the packer go on when the run-time shader capture produces nothing.
+          # Only the one raise in capture_glslc() is changed; every other check stays.
+          if [[ "${SKIP_GLSLC:-false}" == "true" ]]; then
+            export NXN_SKIP_GLSLC_CAPTURE=1
+            python - "$BUILD_SCRIPT" <<'SKIP_PATCH_EOF' | tee "$D/skip_glslc_patch.txt"
+          import sys
+          from pathlib import Path
+          path = Path(sys.argv[1])
+          text = path.read_text(encoding="utf-8")
+          if "NXN_SKIP_GLSLC_CAPTURE" in text:
+              print("skip patch: already applied"); sys.exit(0)
+          anchor = "    if not got or (want and not got >= want):\n        PROG.end(ok=False)\n"
+          start = text.find("def capture_glslc(")
+          idx = text.find(anchor, start) if start >= 0 else -1
+          nxt = text.find("\ndef ", start + 1) if start >= 0 else -1
+          if idx < 0 or (nxt >= 0 and idx > nxt):
+              print("skip patch: the check inside capture_glslc was not found, NOT applied"); sys.exit(0)
+          add = (
+              "    if not got and os.environ.get('NXN_SKIP_GLSLC_CAPTURE') == '1':\n"
+              "        say('[RED] NXN: the run-time shader capture produced nothing; going on without it (skip requested)')\n"
+              "        rmtree(cap); rmtree(rd); (d / 'glslc_capture').mkdir(parents=True, exist_ok=True)\n"
+              "        PROG.end('skipped: no shaders captured'); return\n"
+          )
+          path.write_text(text[:idx] + add + text[idx:], encoding="utf-8")
+          print("skip patch: applied to", path)
+          SKIP_PATCH_EOF
+          fi
+
+          # Texts the app builds itself (not translatable through a strings file): replaced in the launcher's Swift source.
+          if [[ "${THAI_MENU:-false}" == "true" ]]; then
+            python - <<'SWIFT_TH_EOF' | tee "$D/thai_source_patch.txt"
+          import re
+          from pathlib import Path
+
+          MAP = {
+              "Update prewarm list": "อัปเดตรายการเตรียมล่วงหน้า",
+              "Download the latest community prewarm list from GitHub.": "ดาวน์โหลดรายการเตรียมล่วงหน้าล่าสุดจากชุมชนบน GitHub",
+              "Contribute prewarm lists automatically": "ส่งรายการเตรียมล่วงหน้าให้ชุมชนอัตโนมัติ",
+              "Downloads the latest GitHub prewarm list and sends only added pso_user.tsv rows, the game title ID, and version to the nxnative inbox.":
+                  "ดาวน์โหลดรายการเตรียมล่วงหน้าล่าสุดจาก GitHub และส่งเฉพาะแถว pso_user.tsv ที่เพิ่มใหม่ รหัสเกม และเวอร์ชัน ไปยังกล่องรับของ nxnative",
+          }
+
+          def swift_files():
+              for p in Path(".").rglob("*.swift"):
+                  if "own_repo" in p.parts or ".git" in p.parts:
+                      continue
+                  yield p
+
+          seeds = []
+          for p in swift_files():
+              try:
+                  t = p.read_text(encoding="utf-8")
+              except Exception:
+                  continue
+              if re.search(r"struct (SettingLine|LauncherView)\b", t):
+                  seeds.append(p)
+          dirs = {p.parent for p in seeds}
+          total = 0
+          for d in dirs:
+              for p in d.glob("*.swift"):
+                  t = p.read_text(encoding="utf-8")
+                  n = 0
+                  for en, th in MAP.items():
+                      q = '"' + en + '"'
+                      c = t.count(q)
+                      if c:
+                          t = t.replace(q, '"' + th.replace("\\", "\\\\").replace('"', '\\"') + '"')
+                          n += c
+                  if n:
+                      p.write_text(t, encoding="utf-8")
+                      print(f"{p}: replaced {n} texts")
+                      total += n
+          print(f"Thai source patch: launcher folders {sorted(str(d) for d in dirs)}, {total} texts replaced")
+          SWIFT_TH_EOF
           fi
 
           ROMFS_ARGS=()
           if python "$BUILD_SCRIPT" --help 2>&1 | grep -q -- "--romfs"; then
             ROMFS_ARGS=(--romfs separate)
+          fi
+
+          EXTRA_ARGS=()
+          if [[ -n "${PACKER_ARGS:-}" ]]; then
+            read -r -a EXTRA_ARGS <<< "$PACKER_ARGS"
+            echo "extra packer arguments: ${EXTRA_ARGS[*]}"
           fi
 
           # One packer run. Without --allow-other-metal first; retry with it only
@@ -558,6 +750,7 @@ jobs:
               -k "$KEYS" \
               -o "$out" \
               "${ROMFS_ARGS[@]}" \
+              ${EXTRA_ARGS[@]+"${EXTRA_ARGS[@]}"} \
               --env-file "$ENVF" 2>&1 | tee "$RUNNER_TEMP/packer_try.log"
             rc=${PIPESTATUS[0]}
             if [[ "$rc" -ne 0 ]] && grep -q "Metal compiler is not the one the shaders were tested with" "$RUNNER_TEMP/packer_try.log"; then
@@ -567,6 +760,7 @@ jobs:
                 -k "$KEYS" \
                 -o "$out" \
                 "${ROMFS_ARGS[@]}" \
+                ${EXTRA_ARGS[@]+"${EXTRA_ARGS[@]}"} \
                 --env-file "$ENVF" \
                 --allow-other-metal 2>&1 | tee "$RUNNER_TEMP/packer_try.log"
               rc=${PIPESTATUS[0]}
@@ -576,27 +770,21 @@ jobs:
           }
 
           # GitHub's virtual Mac has no Metal 4, so it cannot capture the run-time
-          # shaders itself. The files captured on the iPhone are used instead.
+          # shaders itself. Files captured on the iPhone are used instead, when there are any.
           CAP_TMP="$RUNNER_TEMP/gl_cap_in"
           rm -rf "$CAP_TMP"
           mkdir -p "$CAP_TMP"
           ZIP="$RUNNER_TEMP/gl_capture.zip"
+          CAP_COUNT=0
           echo "working folder: $PWD"
           echo "workspace value: $WORKSPACE"
-          ls -l "$ZIP" || true
-          if [[ ! -f "$ZIP" ]]; then
-            echo "::error::$ZIP was not found."
-            exit 1
+          if [[ -f "$ZIP" ]]; then
+            unzip -o -q "$ZIP" -d "$CAP_TMP"
+            CAP_COUNT="$(find "$CAP_TMP" -type f ! -path '*/__MACOSX/*' ! -name '._*' | wc -l | tr -d ' ')"
+          else
+            echo "No gl_capture.zip: building without captured shaders."
           fi
-          unzip -o -q "$ZIP" -d "$CAP_TMP"
-          echo "files unpacked:"
-          ls "$CAP_TMP" | wc -l
-          CAP_COUNT="$(find "$CAP_TMP" -type f \( -name '*.vert' -o -name '*.frag' \) ! -path '*/__MACOSX/*' ! -name '._*' | wc -l | tr -d ' ')"
-          echo "captured GLSL files found: $CAP_COUNT" | tee "$D/gl_capture_result.txt"
-          if [[ "$CAP_COUNT" -lt 1 ]]; then
-            echo "::error::gl_capture.zip holds no shader files, found $CAP_COUNT."
-            exit 1
-          fi
+          echo "captured shader files found: $CAP_COUNT" | tee "$D/gl_capture_result.txt"
 
           if [[ "${PATCH_GL:-true}" == "true" ]]; then
             if python "$GLPATCH/apply_gl_nobc.py" dm/gfx/gl/hle_gl.m 2>&1 | tee "$D/gl_nobc_patch.txt"; then
@@ -606,65 +794,159 @@ jobs:
             fi
           fi
 
-          # Does the finished IPA hold the translated GL shader library? Without it the game's
-          # OpenGL renderer draws nothing (black sky, cut-out edges).
-          ipa_has_gl() { unzip -l "$1" 2>/dev/null | grep -q 'msl/gl/gl_shaders.tsv'; }
-
           echo "=== pass 1: extract the game ==="
-          P1_OK=1
           if ! run_packer "$OUTPUT"; then
-            P1_OK=0
-            echo "pass 1 stopped (the Mac host cannot capture GL shaders on this runner); trying pass 2 with the captured files"
-          fi
-
-          if [[ "$P1_OK" -eq 1 ]] && ipa_has_gl "$OUTPUT"; then
-            echo "pass 1 already holds the GL shader library" | tee -a "$D/gl_capture_result.txt"
-          else
-            # The packer names the build folder after the title ID it reads from the game files,
-            # so look for it instead of trusting the profile_id input or the file name.
-            # v720896 = update 1.7.1 (the tested profile), v0 = base game only.
-            VER_DIR=""
-            for v in v720896 v65536 v0; do
-              for cand in "$GAME_DIR"/*_build/extract/$v; do
-                if [[ -d "$cand" ]]; then VER_DIR="$cand"; break 2; fi
-              done
-            done
-            if [[ -z "$VER_DIR" ]]; then
-              echo "::error::No *_build/extract/v720896, v65536 or v0 folder was found."
-              ls -R "$GAME_DIR" 2>/dev/null | head -n 80 || true
-              if [[ "$P1_OK" -eq 1 ]]; then
-                echo "GL shaders: NOT added (no extract folder)" >> "$D/gl_capture_result.txt"
-              else
-                exit 1
-              fi
-            else
-              echo "using extract folder: $VER_DIR"
-              rm -rf "$VER_DIR/gl_capture.partial" "$VER_DIR/gl_capture"
+            if [[ "$CAP_COUNT" -eq 0 ]] || ! grep -q "run-time shaders" "$RUNNER_TEMP/packer_try.log"; then
+              echo "::error::The packer stopped and there are no captured shaders to continue with. If it stopped on the shader capture, pass the packer's skip flag in packer_args (see build_help.txt)."
+              exit 1
+            fi
+            # The version folder follows the game's content version, so it is looked up here.
+            VER_DIR="$(ls -d "$GAME_DIR/${DM_GAME}_build/extract"/v* 2>/dev/null | sort -V | tail -n 1 || true)"
+            if [[ -z "$VER_DIR" || ! -d "$VER_DIR" ]]; then
+              echo "::error::No version folder under $GAME_DIR/${DM_GAME}_build/extract was found."
+              exit 1
+            fi
+            echo "version folder: $VER_DIR"
+            rm -rf "$VER_DIR/gl_capture.partial"
+            mkdir -p "$VER_DIR/glslc_capture"
+            find "$CAP_TMP" -type f ! -path '*/__MACOSX/*' ! -name '._*' -exec cp {} "$VER_DIR/glslc_capture/" \;
+            if find "$CAP_TMP" -type f \( -name '*.vert' -o -name '*.frag' \) | grep -q .; then
               mkdir -p "$VER_DIR/gl_capture"
               find "$CAP_TMP" -type f \( -name '*.vert' -o -name '*.frag' \) ! -path '*/__MACOSX/*' ! -name '._*' -exec cp {} "$VER_DIR/gl_capture/" \;
-              echo "=== pass 2: build with the captured GL shaders ==="
-              if [[ "$P1_OK" -eq 1 ]]; then
-                cp "$OUTPUT" "$RUNNER_TEMP/NxNative-pass1.ipa"
-                if ! run_packer "$OUTPUT"; then
-                  echo "::warning::pass 2 failed; keeping the pass 1 IPA (the GL renderer will draw nothing)"
-                  cp "$RUNNER_TEMP/NxNative-pass1.ipa" "$OUTPUT"
-                  echo "GL shaders: pass 2 FAILED, pass 1 IPA kept" >> "$D/gl_capture_result.txt"
-                fi
-              else
-                run_packer "$OUTPUT"
-              fi
-              if ipa_has_gl "$OUTPUT"; then
-                echo "GL shaders: in the IPA" >> "$D/gl_capture_result.txt"
-              else
-                echo "::warning::the IPA has no msl/gl/gl_shaders.tsv"
-                echo "GL shaders: MISSING from the IPA" >> "$D/gl_capture_result.txt"
-              fi
             fi
+            echo "=== pass 2: build with the captured shaders ==="
+            run_packer "$OUTPUT"
           fi
 
           echo "build: ok" >> "$D/gl_capture_result.txt"
           cat "$D/gl_capture_result.txt"
           ls -lh "$OUTPUT"
+
+      - name: Make the menus Thai
+        if: ${{ inputs.thai_menu }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat > "$RUNNER_TEMP/thai_menu.py" <<'THAI_PY_EOF'
+          #!/usr/bin/env python3
+          """Make an NxNative IPA's menus Thai: translates dm/launcher.json (labels, notes, choices) and
+          adds th.lproj/Localizable.strings for the texts the app draws itself. Unknown text stays English."""
+          import json, subprocess, sys, tempfile, zipfile
+          from pathlib import Path
+
+          LABELS = {
+           "Frame generation": "การสร้างเฟรมเพิ่ม", "Console mode": "โหมดคอนโซล", "Upscaling": "การอัปสเกล",
+           "HDR": "HDR", "Game language": "ภาษาในเกม", "Mute sound": "ปิดเสียง",
+           "Custom viewport": "ปรับขนาดภาพเอง", "Picture size": "ขนาดภาพ",
+           "Horizontal position": "ตำแหน่งแนวนอน", "Vertical position": "ตำแหน่งแนวตั้ง",
+           "Rotation": "การหมุนหน้าจอ", "Frame-rate counter": "ตัวนับเฟรมเรต",
+           "Touch feedback": "การสั่นเมื่อแตะ", "Menu button": "ปุ่มเมนู",
+           "Motion controls": "ควบคุมด้วยการเอียง", "Game rumble": "การสั่นของเกม",
+           "Rumble strength": "ความแรงของการสั่น", "Rumble cutoff": "ค่าตัดการสั่น",
+           "Press a button to join": "กดปุ่มเพื่อเข้าร่วม", "Buttons by letter": "แสดงปุ่มเป็นตัวอักษร",
+           "Left stick dead zone": "เดดโซนสติ๊กซ้าย", "Right stick dead zone": "เดดโซนสติ๊กขวา",
+           "Switch 2 controllers": "จอย Switch 2", "LAN play": "เล่นผ่าน LAN",
+           "Frame buffering": "การบัฟเฟอร์เฟรม", "Metal 4 pipelines": "ไปป์ไลน์ Metal 4",
+           "Pipeline prebuild": "สร้างไปป์ไลน์ล่วงหน้า", "Startup shader limit": "จำกัดจำนวน shader ตอนเริ่ม",
+           "Encode thread": "เธรดเข้ารหัสคำสั่ง", "Performance HUD": "HUD ประสิทธิภาพ",
+          }
+          NOTES = {
+           "Shows 60 frames a second while the game draws 30 by synthesizing a frame between each two presents. Less work and heat than 60 fps, with more input delay than real 60; fast motion can smear.":
+            "แสดงภาพ 60 เฟรมต่อวินาทีขณะที่เกมวาด 30 เฟรม โดยสร้างเฟรมคั่นกลางระหว่างทุกสองเฟรม ใช้แรงและร้อนน้อยกว่า 60 fps จริง แต่หน่วงการควบคุมมากกว่า 60 จริง และภาพที่เคลื่อนไหวเร็วอาจเบลอ",
+           "Uses more GPU time and can increase heat.": "ใช้เวลา GPU มากขึ้นและอาจทำให้เครื่องร้อนขึ้น",
+           "Brighter picture on an HDR (EDR) screen. A brighter screen uses more power.":
+            "ภาพสว่างขึ้นบนหน้าจอ HDR (EDR) หน้าจอที่สว่างขึ้นใช้พลังงานมากขึ้น",
+           "Sizes and moves the landscape picture while keeping its shape and the touch controls in place.":
+            "ปรับขนาดและเลื่อนภาพแนวนอนโดยคงสัดส่วนภาพและตำแหน่งปุ่มสัมผัสไว้",
+           "Relative to Fit, in landscape.": "เทียบกับโหมดพอดีหน้าจอ ในแนวนอน",
+           "Negative moves left; positive moves right.": "ค่าลบเลื่อนไปทางซ้าย ค่าบวกเลื่อนไปทางขวา",
+           "Negative moves up; positive moves down.": "ค่าลบเลื่อนขึ้น ค่าบวกเลื่อนลง",
+           "Tilt and gyro aiming; hold L3 and R3 for one second to recenter. Shaking works either way.":
+            "เล็งด้วยการเอียงและไจโร กด L3 และ R3 ค้างหนึ่งวินาทีเพื่อตั้งศูนย์ใหม่ การเขย่าใช้ได้ทั้งสองแบบ",
+           "Plays Joy-Con 2 and Pro Controller 2 over Bluetooth: hold Sync on one during the game to pair it (on iPhone and iPad, after each start). The system asks once for Bluetooth access.":
+            "เล่นกับ Joy-Con 2 และ Pro Controller 2 ผ่านบลูทูธ กด Sync ค้างที่จอยระหว่างเล่นเพื่อจับคู่ (บน iPhone และ iPad ต้องทำทุกครั้งที่เปิดเกม) ระบบจะขอสิทธิ์บลูทูธหนึ่งครั้ง",
+           "Finds other players on the same Wi-Fi. For Ethernet, enter peer addresses. The system asks for local network access when this is turned on. If a player does not appear, add their address.":
+            "ค้นหาผู้เล่นอื่นในเครือข่าย Wi-Fi เดียวกัน หากใช้สาย Ethernet ให้กรอกที่อยู่ของผู้เล่นคนอื่น ระบบจะขอสิทธิ์เครือข่ายภายในเมื่อเปิดใช้ หากไม่เห็นผู้เล่น ให้เพิ่มที่อยู่ของเขา",
+           "Up to one frame more display latency.": "ภาพอาจหน่วงเพิ่มได้สูงสุดหนึ่งเฟรม",
+           "Keeps a pipeline archive; uses more memory.": "เก็บไฟล์ไปป์ไลน์ไว้ ใช้หน่วยความจำมากขึ้น",
+           "The first start waits a few minutes for it, once.": "การเริ่มเกมครั้งแรกจะรอสักสองสามนาที เพียงครั้งเดียว",
+           "Caps how many shaders prepare before the first frame (your device's list warms first and memory limits still stop prewarm early even with No limit). Lower values save startup time and memory, with more shader compilation during play.":
+            "จำกัดจำนวน shader ที่เตรียมก่อนเฟรมแรก (รายการของเครื่องคุณจะถูกเตรียมก่อน และข้อจำกัดของหน่วยความจำจะหยุดการเตรียมล่วงหน้าก่อนเวลาได้แม้เลือก \"ไม่จำกัด\") ค่าต่ำช่วยให้เริ่มเกมเร็วและประหยัดหน่วยความจำ แต่จะคอมไพล์ shader ระหว่างเล่นมากขึ้น",
+          }
+          OPTIONS = {
+           "Docked": "ต่อทีวี (Docked)", "Handheld": "พกพา (Handheld)", "Standard": "มาตรฐาน", "Off": "ปิด",
+           "Automatic": "อัตโนมัติ", "Landscape": "แนวนอน", "Portrait": "แนวตั้ง", "Dimmed": "จางลง",
+           "Auto-hide": "ซ่อนอัตโนมัติ", "Default": "ค่าเริ่มต้น", "No limit": "ไม่จำกัด",
+           "Japanese": "ญี่ปุ่น", "American English": "อังกฤษ (อเมริกัน)", "British English": "อังกฤษ (บริติช)",
+           "French": "ฝรั่งเศส", "German": "เยอรมัน", "Italian": "อิตาลี", "Spanish": "สเปน",
+           "Latin American Spanish": "สเปน (ละตินอเมริกา)", "Canadian French": "ฝรั่งเศส (แคนาดา)",
+           "Dutch": "ดัตช์", "Portuguese": "โปรตุเกส", "Brazilian Portuguese": "โปรตุเกส (บราซิล)",
+           "Russian": "รัสเซีย", "Korean": "เกาหลี", "Polish": "โปแลนด์", "Thai": "ไทย",
+           "Simplified Chinese": "จีนตัวย่อ", "Traditional Chinese": "จีนตัวเต็ม",
+          }
+          # Texts the app draws itself. They only show in Thai when the app looks them up as localized keys.
+          UI = {
+           "Play": "เล่น", "Back": "กลับ", "Advanced settings": "ตั้งค่าขั้นสูง", "Game": "เกม",
+           "Controls": "ควบคุม", "Performance": "ประสิทธิภาพ", "Cloud saves": "บันทึกบนคลาวด์",
+           "Choose Folder…": "เลือกโฟลเดอร์…", "Choose Folder...": "เลือกโฟลเดอร์...", "User": "ผู้ใช้",
+           "Update prewarm list": "อัปเดตรายการเตรียมล่วงหน้า", "Update": "อัปเดต",
+           "Download the latest community prewarm list from GitHub.": "ดาวน์โหลดรายการเตรียมล่วงหน้าล่าสุดจากชุมชนบน GitHub",
+           "Contribute prewarm lists automatically": "ส่งรายการเตรียมล่วงหน้าให้ชุมชนอัตโนมัติ",
+           "Set by an env file": "ตั้งค่าโดยไฟล์ env", "Settings": "ตั้งค่า", "Done": "เสร็จสิ้น",
+           "Cancel": "ยกเลิก", "OK": "ตกลง", "Delete": "ลบ", "Close": "ปิด", "Reset": "รีเซ็ต",
+          }
+
+          def tr(d):
+              miss = []
+              for s in d.get("settings", []):
+                  lab = s.get("label")
+                  if lab in LABELS: s["label"] = LABELS[lab]
+                  elif lab: miss.append(lab)
+                  note = s.get("note")
+                  if note in NOTES: s["note"] = NOTES[note]
+                  elif note: miss.append(note[:40] + "…")
+                  for o in s.get("options") or []:
+                      if o[1] in OPTIONS: o[1] = OPTIONS[o[1]]
+              return miss
+
+          def esc(t): return t.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n")
+
+          def patch(ipa):
+              ipa = Path(ipa).resolve()
+              with zipfile.ZipFile(ipa) as z:
+                  names = z.namelist()
+                  apps = sorted({n.split("/")[1] for n in names if n.startswith("Payload/") and n.count("/") >= 2 and n.split("/")[1].endswith(".app")})
+                  if not apps:
+                      print(f"{ipa.name}: no .app inside, skipped"); return False
+                  tmp = Path(tempfile.mkdtemp()); add = []
+                  for app in apps:
+                      lj = f"Payload/{app}/dm/launcher.json"
+                      if lj in names:
+                          d = json.loads(z.read(lj).decode("utf-8"))
+                          miss = tr(d)
+                          out = tmp / lj; out.parent.mkdir(parents=True, exist_ok=True)
+                          out.write_text(json.dumps(d, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+                          add.append(lj)
+                          print(f"{ipa.name}: translated {len(d.get('settings', []))} settings in {lj}; left in English: {miss or 'none'}")
+                      else:
+                          print(f"{ipa.name}: no {lj} (menu texts are not in the file for this build)")
+                      sp = f"Payload/{app}/th.lproj/Localizable.strings"
+                      if sp not in names:
+                          out = tmp / sp; out.parent.mkdir(parents=True, exist_ok=True)
+                          out.write_text("".join(f'"{esc(k)}" = "{esc(v)}";\n' for k, v in UI.items()), encoding="utf-8")
+                          add.append(sp)
+              if not add: return False
+              subprocess.run(["zip", "-q", str(ipa)] + add, cwd=tmp, check=True)
+              subprocess.run(["unzip", "-tq", str(ipa)], check=True, stdout=subprocess.DEVNULL)
+              print(f"{ipa.name}: Thai menu added ({len(add)} files)")
+              return True
+
+          if __name__ == "__main__":
+              for p in sys.argv[1:]:
+                  if Path(p).is_file(): patch(p)
+                  else: print(f"{p}: not found, skipped")
+          THAI_PY_EOF
+          python "$RUNNER_TEMP/thai_menu.py" "$RUNNER_TEMP/NxNative.ipa" "$RUNNER_TEMP/NxNative-plain.ipa"
 
       - name: Collect shader diagnostics
         if: always()
@@ -676,11 +958,119 @@ jobs:
           cp "$RUNNER_TEMP/bc.env" "$D/env_baked.txt" 2>/dev/null
           df -h "$RUNNER_TEMP" > "$D/disk.txt" 2>&1
           find "$RUNNER_TEMP/GameFiles" \
-            \( -path '*gl_capture*' -o -name 'gl_shaders*' -o -name 'shader_manifest*' -o -name '*.mvgl' \) \
+            \( -path '*gl_capture*' -o -path '*glslc_capture*' -o -name 'gl_shaders*' -o -name 'shader_manifest*' -o -name '*.mvgl' \) \
             -type f -exec ls -l {} + 2>/dev/null | head -n 400 > "$D/shader_files.txt"
           find "$RUNNER_TEMP/GameFiles" -maxdepth 3 -name 'game.tsv' \
             -exec cp {} "$D/game_profile.tsv" \; 2>/dev/null
           ls -la "$D"
+          exit 0
+
+      - name: Upload the results to Gofile
+        if: ${{ always() && inputs.upload_gofile }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GOFILE_TOKEN: ${{ secrets.GOFILE_TOKEN }}
+          UPLOAD_ROMFS: ${{ inputs.gofile_romfs }}
+          REPO_PRIVATE: ${{ github.event.repository.private }}
+        shell: bash
+        run: |
+          set +e
+          D="$RUNNER_TEMP/diag"
+          mkdir -p "$D"
+          LINKS="$D/gofile_links.txt"
+          : > "$LINKS"
+
+          # A Gofile link opens for anyone who has it, so the links are only shown for a private repository.
+          PRIVATE="${REPO_PRIVATE:-}"
+          if [[ -z "$PRIVATE" ]]; then
+            PRIVATE="$(gh api "repos/${GITHUB_REPOSITORY}" --jq .private 2>/dev/null)"
+          fi
+          SHOW_LINKS=true
+          if [[ "$PRIVATE" != "true" ]]; then
+            if [[ -z "${GOFILE_TOKEN:-}" ]]; then
+              echo "::warning::Skipped the Gofile upload: this repository is not private, and a link would show in a public log. Make the repository private, or add the GOFILE_TOKEN secret (the files then go to your own Gofile account and no link is printed)."
+              exit 0
+            fi
+            SHOW_LINKS=false
+            echo "Public repository: the files go to your own Gofile account and no link is printed."
+          fi
+
+          cat > "$RUNNER_TEMP/gofile_json.py" <<'GOFILE_JSON_EOF'
+          import json, sys
+
+          mode = sys.argv[1]
+          try:
+              d = json.load(sys.stdin)
+              if d.get("status") != "ok":
+                  raise ValueError("not ok")
+              data = d["data"]
+              if mode == "link":
+                  print(data.get("downloadPage") or "https://gofile.io/d/" + data["code"])
+              else:
+                  print(data["servers"][0]["name"])
+          except Exception:
+              print("")
+          GOFILE_JSON_EOF
+
+          gofile_upload() {
+            local file="$1" resp link server attempt
+            local auth=()
+            if [[ -n "${GOFILE_TOKEN:-}" ]]; then
+              auth=(-H "Authorization: Bearer ${GOFILE_TOKEN}" -F "token=${GOFILE_TOKEN}")
+            fi
+            for attempt in 1 2 3; do
+              resp="$(curl -sS ${auth[@]+"${auth[@]}"} -F "file=@${file}" "https://upload.gofile.io/uploadfile" 2>>"$D/gofile_errors.txt")"
+              link="$(printf '%s' "$resp" | python3 "$RUNNER_TEMP/gofile_json.py" link)"
+              if [[ -n "$link" ]]; then echo "$link"; return 0; fi
+              # The older way: ask for a server, then upload to it.
+              server="$(curl -sS "https://api.gofile.io/servers" 2>>"$D/gofile_errors.txt" | python3 "$RUNNER_TEMP/gofile_json.py" server)"
+              if [[ -n "$server" ]]; then
+                resp="$(curl -sS ${auth[@]+"${auth[@]}"} -F "file=@${file}" "https://${server}.gofile.io/uploadFile" 2>>"$D/gofile_errors.txt")"
+                link="$(printf '%s' "$resp" | python3 "$RUNNER_TEMP/gofile_json.py" link)"
+                if [[ -n "$link" ]]; then echo "$link"; return 0; fi
+              fi
+              echo "Gofile upload attempt $attempt failed. Answer: ${resp:0:200}" >&2
+              sleep $((attempt * 30))
+            done
+            return 1
+          }
+
+          FILES=()
+          IPA="$RUNNER_TEMP/NxNative.ipa"
+          PLAIN="$RUNNER_TEMP/NxNative-plain.ipa"
+          if [[ -s "$IPA" ]]; then FILES+=("$IPA"); fi
+          if [[ -s "$PLAIN" ]] && ! cmp -s "$IPA" "$PLAIN"; then FILES+=("$PLAIN"); fi
+          if [[ "${UPLOAD_ROMFS:-false}" == "true" ]]; then
+            ROMFS="$(find "$RUNNER_TEMP" -type f \( -iname 'RomFS.img' -o -iname 'romfs*.img' \) 2>/dev/null | head -n 1)"
+            if [[ -n "$ROMFS" ]]; then FILES+=("$ROMFS"); else echo "RomFS.img was not found."; fi
+          fi
+          if [[ ${#FILES[@]} -eq 0 ]]; then
+            echo "Nothing to upload."
+            exit 0
+          fi
+
+          if [[ "$SHOW_LINKS" == "true" ]]; then
+            {
+              echo "## ลิงก์ดาวน์โหลด (Gofile)"
+              echo "ใครมีลิงก์ก็เปิดได้ อย่าแชร์ต่อ"
+              echo
+            } >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
+          fi
+
+          for F in "${FILES[@]}"; do
+            NAME="$(basename "$F")"
+            echo "Uploading $NAME ($(wc -c < "$F" | tr -d ' ') bytes) to Gofile..."
+            LINK="$(gofile_upload "$F")"
+            if [[ -n "$LINK" && "$SHOW_LINKS" == "true" ]]; then
+              echo "$NAME: $LINK" | tee -a "$LINKS"
+              echo "- $NAME: $LINK" >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
+            elif [[ -n "$LINK" ]]; then
+              echo "$NAME: uploaded to your Gofile account (the link is not printed in a public repository)."
+            else
+              echo "::warning::The Gofile upload of $NAME failed (see diag/gofile_errors.txt)."
+              echo "- $NAME: อัปโหลดไม่สำเร็จ" >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
+            fi
+          done
           exit 0
 
       - name: Publish results to a private release (no artifact quota)
@@ -688,12 +1078,16 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           PUBLISH_ROMFS: ${{ inputs.publish_romfs }}
+          REPO_PRIVATE: ${{ github.event.repository.private }}
         shell: bash
         run: |
           set +e
           shopt -s nullglob
           OUT="$RUNNER_TEMP/release-files"
-          mkdir -p "$OUT"
+          PARTS="$RUNNER_TEMP/romfs-parts"
+          mkdir -p "$OUT" "$PARTS" "$RUNNER_TEMP/diag"
+          # The tag has to be new every run, or the release cannot be created.
+          TAG="build-${GITHUB_RUN_ID}"
 
           if [[ -s "$RUNNER_TEMP/NxNative.ipa" ]]; then
             cp "$RUNNER_TEMP/NxNative.ipa" "$OUT/NxNative.ipa"
@@ -702,28 +1096,18 @@ jobs:
             cp "$RUNNER_TEMP/NxNative-plain.ipa" "$OUT/NxNative-plain.ipa"
           fi
 
-          # RomFS.img (separate RomFS build). GitHub allows at most 2 GiB per release file,
-          # so a bigger image is cut into 1900 MiB parts. Join them again with:
-          #   Mac/Linux: cat RomFS.img.part-* > RomFS.img
-          #   Windows:   copy /b RomFS.img.part-aa+RomFS.img.part-ab+... RomFS.img
-          mkdir -p "$RUNNER_TEMP/diag"
-          find "$RUNNER_TEMP" -path "$OUT" -prune -o -type f -iname '*romfs*' -exec ls -l {} + > "$RUNNER_TEMP/diag/romfs_search.txt" 2>&1
-          if [[ "${PUBLISH_ROMFS:-false}" == "true" ]]; then
-            ROMFS="$(find "$RUNNER_TEMP" -path "$OUT" -prune -o -type f \( -iname 'RomFS.img' -o -iname 'romfs*.img' \) -print 2>/dev/null | head -n 1)"
-            if [[ -n "$ROMFS" ]]; then
-              echo "RomFS found: $ROMFS"
-              RSIZE="$(wc -c < "$ROMFS" | tr -d ' ')"
-              echo "RomFS size: $RSIZE bytes"
-              shasum -a 256 "$ROMFS" | awk '{print $1 "  RomFS.img"}' > "$OUT/RomFS.sha256.txt"
-              if [[ "$RSIZE" -gt 2000000000 ]]; then
-                split -b 1900m "$ROMFS" "$OUT/RomFS.img.part-" && rm -f "$ROMFS"
-              else
-                mv "$ROMFS" "$OUT/RomFS.img"
-              fi
-            else
-              echo "RomFS.img was not found (see diag/romfs_search.txt)"
-            fi
+          # A release of a public repository is open to everyone, so the IPA and the game image stay out of it.
+          PRIVATE="${REPO_PRIVATE:-}"
+          if [[ -z "$PRIVATE" ]]; then
+            PRIVATE="$(gh api "repos/${GITHUB_REPOSITORY}" --jq .private 2>/dev/null)"
           fi
+          if [[ "$PRIVATE" != "true" ]]; then
+            rm -f "$OUT/NxNative.ipa" "$OUT/NxNative-plain.ipa"
+            PUBLISH_ROMFS=false
+            echo "::warning::This repository is not private, so the IPA and the game image are NOT put in its release. Make the repository private to get them there."
+          fi
+
+          find "$RUNNER_TEMP" -path "$OUT" -prune -o -type f -iname '*romfs*' -exec ls -l {} + > "$RUNNER_TEMP/diag/romfs_search.txt" 2>&1
 
           if [[ -d "$RUNNER_TEMP/diag" ]]; then
             (cd "$RUNNER_TEMP" && zip -qr "$OUT/NxNative-Diagnostics.zip" diag)
@@ -738,15 +1122,89 @@ jobs:
             zip -qr "$OUT/NxNative-Build-Logs.zip" "${LOG_ITEMS[@]}"
           fi
 
+          # 1) The small files first, so the IPA is never lost to a problem with the big image.
           ls -lh "$OUT"
           if [[ -n "$(ls -A "$OUT")" ]]; then
-            TAG="build-${GITHUB_RUN_NUMBER}"
             gh release create "$TAG" "$OUT"/* \
               --repo "$GITHUB_REPOSITORY" \
-              --title "Build ${GITHUB_RUN_NUMBER}" \
-              --notes "Private build output (IPA, diagnostics, logs)"
+              --title "Build ${GITHUB_RUN_NUMBER} (run ${GITHUB_RUN_ID})" \
+              --notes "Private build output (IPA, diagnostics, logs). The game image, if published, is in RomFS.img.part-* files."
+            if [[ $? -ne 0 ]]; then
+              echo "::warning::The release could not be created."
+            fi
           else
             echo "Nothing to publish."
+          fi
+
+          # 2) The game image (RomFS.img): cut into 1900 MiB parts, one part at a time:
+          #    write a part, upload it, delete it. Only about 2 GB of extra disk is used.
+          if [[ "${PUBLISH_ROMFS:-false}" == "true" ]]; then
+            ROMFS="$(find "$RUNNER_TEMP" -path "$OUT" -prune -o -type f \( -iname 'RomFS.img' -o -iname 'romfs*.img' \) -print 2>/dev/null | head -n 1)"
+            if [[ -z "$ROMFS" ]]; then
+              echo "RomFS.img was not found (see diag/romfs_search.txt)"
+            else
+              echo "RomFS found: $ROMFS ($(wc -c < "$ROMFS" | tr -d ' ') bytes)"
+              # Free the disk: the game package and the leftovers of the extraction are not needed any more.
+              rm -rf "$RUNNER_TEMP/nxnative"
+              rm -f "$RUNNER_TEMP"/GameFiles/*.xci "$RUNNER_TEMP"/GameFiles/*.nsp "$RUNNER_TEMP"/GameFiles/*.xcz "$RUNNER_TEMP"/GameFiles/*.nsz
+              for d in "$RUNNER_TEMP"/GameFiles/*_build/extract/*/; do
+                find "$d" -mindepth 1 -maxdepth 1 ! -name 'RomFS.img' ! -name 'icon.jpg' -exec rm -rf {} + 2>/dev/null
+              done
+              df -h "$RUNNER_TEMP" || true
+              python3 - "$ROMFS" "$PARTS" "$TAG" "$GITHUB_REPOSITORY" <<'ROMFS_UP_EOF'
+          import hashlib, os, subprocess, sys, time
+
+          img, outdir, tag, repo = sys.argv[1:5]
+          CH = int(os.environ.get("NXN_PART_BYTES", 1900 * 1024 * 1024))
+
+          def name(i):
+              return "RomFS.img.part-" + chr(97 + i // 26) + chr(97 + i % 26)
+
+          def upload(path):
+              for attempt in (1, 2, 3):
+                  r = subprocess.run(["gh", "release", "upload", tag, path, "--repo", repo, "--clobber"])
+                  if r.returncode == 0:
+                      return True
+                  print(f"upload failed (attempt {attempt}), retrying", flush=True)
+                  time.sleep(20 * attempt)
+              return False
+
+          h = hashlib.sha256()
+          ok = True
+          count = 0
+          with open(img, "rb") as f:
+              while True:
+                  part = os.path.join(outdir, name(count))
+                  n = 0
+                  with open(part, "wb") as o:
+                      left = CH
+                      while left > 0:
+                          b = f.read(min(left, 64 * 1024 * 1024))
+                          if not b:
+                              break
+                          o.write(b); h.update(b)
+                          left -= len(b); n += len(b)
+                  if n == 0:
+                      os.remove(part)
+                      break
+                  print(f"{name(count)}: {n:,} bytes, uploading...", flush=True)
+                  good = upload(part)
+                  os.remove(part)
+                  if not good:
+                      ok = False
+                      print(f"::error::Upload of {name(count)} failed", flush=True)
+                      break
+                  count += 1
+                  if n < CH:
+                      break
+          if ok:
+              sha = os.path.join(outdir, "RomFS.sha256.txt")
+              with open(sha, "w") as o:
+                  o.write(f"{h.hexdigest()}  RomFS.img\n")
+              upload(sha)
+          print(f"RomFS parts uploaded: {count}, complete: {ok}", flush=True)
+          ROMFS_UP_EOF
+            fi
           fi
           exit 0
 
