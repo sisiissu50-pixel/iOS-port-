@@ -418,6 +418,7 @@ jobs:
           ls -la "$GAME_DIR"
 
       - name: Build unsigned IPA (separate RomFS, GL shaders, BC patch for GL)
+        timeout-minutes: 120
         env:
           DM_GAME: ${{ inputs.profile_id }}
           DM_COPY_ROMFS: "NO"
@@ -428,6 +429,7 @@ jobs:
           THAI_MENU: ${{ inputs.thai_menu }}
           PATCH_GL: ${{ inputs.patch_gl_bc }}
           WORKSPACE: ${{ github.workspace }}
+          J: "2"
         shell: bash
         run: |
           set -euo pipefail
@@ -821,6 +823,17 @@ jobs:
           echo "build: ok" >> "$D/gl_capture_result.txt"
           cat "$D/gl_capture_result.txt"
           ls -lh "$OUTPUT"
+
+      - name: Show why the build stopped
+        if: failure()
+        shell: bash
+        run: |
+          set +e
+          echo "--- disk ---"; df -h "$RUNNER_TEMP"
+          echo "--- memory ---"; vm_stat | head -n 12
+          echo "--- python processes ---"; ps aux | grep -i '[p]ython' | head -n 15
+          echo "--- last packer output ---"; tail -n 60 "$RUNNER_TEMP/packer_try.log"
+          exit 0
 
       - name: Make the menus Thai
         if: ${{ inputs.thai_menu }}
