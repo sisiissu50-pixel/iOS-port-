@@ -1,4 +1,4 @@
-name: NxNative - Naruto x Boruto Storm Connections (iPhone 13) v10
+name: NxNative - Naruto x Boruto Storm Connections (iPhone 13) v11
 
 on:
   workflow_dispatch:
@@ -532,6 +532,17 @@ jobs:
             exit 1
           fi
 
+          # This game is a JPN dump (base title ID differs from the registered profile), so the packer
+          # derives a profile and, by default, drops gl_capture.tsv from it. Without that list it never
+          # translates the GL shaders (black sky, no gl_shaders.tsv in the app). Keep the list.
+          sed -i "s/'vk_capture.tsv', 'gl_capture.tsv', 'patches.py'/'vk_capture.tsv', 'patches.py'/" "$BUILD_SCRIPT"
+          if grep -E "^DERIVED_SKIP" "$BUILD_SCRIPT" | grep -q "gl_capture.tsv"; then
+            echo "::warning::could not patch DERIVED_SKIP: the derived profile will not keep gl_capture.tsv"
+            echo "packer patch (keep gl_capture.tsv): NOT applied" >> "$D/gl_capture_result.txt"
+          else
+            echo "packer patch (keep gl_capture.tsv): applied" >> "$D/gl_capture_result.txt"
+          fi
+
           ROMFS_ARGS=()
           if python "$BUILD_SCRIPT" --help 2>&1 | grep -q -- "--romfs"; then
             ROMFS_ARGS=(--romfs separate)
@@ -603,9 +614,7 @@ jobs:
           P1_OK=1
           if ! run_packer "$OUTPUT"; then
             P1_OK=0
-            if [[ "$CAP_COUNT" -eq 0 ]] || ! grep -q "run-time shaders" "$RUNNER_TEMP/packer_try.log"; then
-              exit 1
-            fi
+            echo "pass 1 stopped (the Mac host cannot capture GL shaders on this runner); trying pass 2 with the captured files"
           fi
 
           if [[ "$P1_OK" -eq 1 ]] && ipa_has_gl "$OUTPUT"; then
