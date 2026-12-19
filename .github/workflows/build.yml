@@ -1,4 +1,4 @@
-name: NxNative - Naruto x Boruto Storm Connections (iPhone 13) v9
+name: NxNative - Naruto x Boruto Storm Connections (iPhone 13) v10
 
 on:
   workflow_dispatch:
@@ -595,11 +595,22 @@ jobs:
             fi
           fi
 
+          # Does the finished IPA hold the translated GL shader library? Without it the game's
+          # OpenGL renderer draws nothing (black sky, cut-out edges).
+          ipa_has_gl() { unzip -l "$1" 2>/dev/null | grep -q 'msl/gl/gl_shaders.tsv'; }
+
           echo "=== pass 1: extract the game ==="
+          P1_OK=1
           if ! run_packer "$OUTPUT"; then
+            P1_OK=0
             if [[ "$CAP_COUNT" -eq 0 ]] || ! grep -q "run-time shaders" "$RUNNER_TEMP/packer_try.log"; then
               exit 1
             fi
+          fi
+
+          if [[ "$P1_OK" -eq 1 ]] && ipa_has_gl "$OUTPUT"; then
+            echo "pass 1 already holds the GL shader library" | tee -a "$D/gl_capture_result.txt"
+          else
             # The packer names the build folder after the title ID it reads from the game files,
             # so look for it instead of trusting the profile_id input or the file name.
             # v720896 = update 1.7.1 (the tested profile), v0 = base game only.
@@ -612,14 +623,34 @@ jobs:
             if [[ -z "$VER_DIR" ]]; then
               echo "::error::No *_build/extract/v720896, v65536 or v0 folder was found."
               ls -R "$GAME_DIR" 2>/dev/null | head -n 80 || true
-              exit 1
+              if [[ "$P1_OK" -eq 1 ]]; then
+                echo "GL shaders: NOT added (no extract folder)" >> "$D/gl_capture_result.txt"
+              else
+                exit 1
+              fi
+            else
+              echo "using extract folder: $VER_DIR"
+              rm -rf "$VER_DIR/gl_capture.partial" "$VER_DIR/gl_capture"
+              mkdir -p "$VER_DIR/gl_capture"
+              find "$CAP_TMP" -type f \( -name '*.vert' -o -name '*.frag' \) ! -path '*/__MACOSX/*' ! -name '._*' -exec cp {} "$VER_DIR/gl_capture/" \;
+              echo "=== pass 2: build with the captured GL shaders ==="
+              if [[ "$P1_OK" -eq 1 ]]; then
+                cp "$OUTPUT" "$RUNNER_TEMP/NxNative-pass1.ipa"
+                if ! run_packer "$OUTPUT"; then
+                  echo "::warning::pass 2 failed; keeping the pass 1 IPA (the GL renderer will draw nothing)"
+                  cp "$RUNNER_TEMP/NxNative-pass1.ipa" "$OUTPUT"
+                  echo "GL shaders: pass 2 FAILED, pass 1 IPA kept" >> "$D/gl_capture_result.txt"
+                fi
+              else
+                run_packer "$OUTPUT"
+              fi
+              if ipa_has_gl "$OUTPUT"; then
+                echo "GL shaders: in the IPA" >> "$D/gl_capture_result.txt"
+              else
+                echo "::warning::the IPA has no msl/gl/gl_shaders.tsv"
+                echo "GL shaders: MISSING from the IPA" >> "$D/gl_capture_result.txt"
+              fi
             fi
-            echo "using extract folder: $VER_DIR"
-            rm -rf "$VER_DIR/gl_capture.partial"
-            mkdir -p "$VER_DIR/gl_capture"
-            find "$CAP_TMP" -type f \( -name '*.vert' -o -name '*.frag' \) ! -path '*/__MACOSX/*' ! -name '._*' -exec cp {} "$VER_DIR/gl_capture/" \;
-            echo "=== pass 2: build with the captured GL shaders ==="
-            run_packer "$OUTPUT"
           fi
 
           echo "build: ok" >> "$D/gl_capture_result.txt"
