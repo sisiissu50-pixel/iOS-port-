@@ -446,13 +446,15 @@ jobs:
                   f.write(f"TITLE_ID={tid}\n")
               sys.exit(0)
 
-          def base_of(tid):
-              # base games end in 000, updates in 800 (their base is the same ID with 000)
-              if tid.endswith("800"):
-                  return tid[:-3] + "000"
-              return tid
+          def family(tid):
+              # The game a title ID belongs to: a base game ends in 000, its update in 800,
+              # and its DLC sets bit 12 (the base ID plus 0x1000 and a number).
+              n = int(tid, 16)
+              if n & 0x1000:
+                  return f"{n & ~0x1FFF:016X}"
+              return f"{n & ~0xFFF:016X}"
 
-          found = []
+          files = []
           for p in sorted(game_dir.iterdir(), key=lambda x: x.stat().st_size, reverse=True):
               if not p.is_file() or p.suffix.lower() not in (".nsp", ".xci", ".nsz", ".xcz"):
                   continue
@@ -460,28 +462,35 @@ jobs:
                   head = f.read(4 * 1024 * 1024)
               # The package header lists its files; a ticket is named by its rights ID, whose first 16 hex digits are the title ID.
               ids = [m.group(1)[:16].decode().upper() for m in re.finditer(rb"([0-9A-Fa-f]{32})\.tik", head)]
-              ids += [m.group(1).decode().upper() for m in re.finditer(r"\[([0-9A-Fa-f]{16})\]".encode(), p.name.encode())]
-              ids = [i for i in ids if HEX16.match(i) and i.startswith("01")]
-              print(f"{p.name}: {p.stat().st_size:,} bytes, IDs seen: {sorted(set(ids)) or 'none'}")
-              if ids:
-                  found.append((p.name, [base_of(i) for i in ids]))
+              ids += [m.group(1).upper() for m in re.finditer(r"\[([0-9A-Fa-f]{16})\]", p.name)]
+              ids = sorted({i for i in ids if HEX16.match(i) and i.startswith("01")})
+              fams = sorted({family(i) for i in ids})
+              print(f"{p.name}: {p.stat().st_size:,} bytes, IDs: {ids or 'none'}, game: {fams or 'unknown'}")
+              files.append((p.name, fams))
 
-          detected = ""
-          for name, ids in found:   # the largest package first: the base game
-              cands = [i for i in ids if i.endswith("000")] or ids
-              detected = cands[0]
-              break
+          by_game = {}
+          for name, fams in files:
+              for g in fams:
+                  by_game.setdefault(g, []).append(name)
 
           if typed:
               if not HEX16.match(typed):
                   print("::error::profile_id must be empty or 16 hex digits."); sys.exit(1)
-              if detected and detected != typed:
-                  print(f"::warning::The files say {detected} but {typed} was typed: using what was typed.")
+              if by_game and typed not in by_game:
+                  print(f"::warning::None of the files belongs to {typed}; the files are for {sorted(by_game)}.")
+              elif len(by_game) > 1:
+                  print(f"::warning::The folder holds files of {len(by_game)} games {sorted(by_game)}; only {typed} is packed (--title-id).")
               finish(typed, "typed")
-          if not detected:
+
+          if not by_game:
               print("::error::The title ID could not be read from the game files. Type it in profile_id (it is in the .nsp file name, 16 hex digits).")
               sys.exit(1)
-          finish(detected, "detected from the game files")
+          if len(by_game) > 1:
+              print("::error::The downloaded files belong to more than one game. Check the Game_URL / Update_URL / DLC_URL secrets (or the links typed in this run), or type the game you want in profile_id:")
+              for g, names in sorted(by_game.items()):
+                  print(f"::error::  {g}: {', '.join(names)}")
+              sys.exit(1)
+          finish(next(iter(by_game)), "detected from the game files")
           PY
 
       - name: Build unsigned IPA (separate RomFS, GL shaders, BC patch for GL)
@@ -719,6 +728,13 @@ jobs:
             read -r -a EXTRA_ARGS <<< "$PACKER_ARGS"
             echo "extra packer arguments: ${EXTRA_ARGS[*]}"
           fi
+
+          # Name the game to pack. Without this the packer stops when the folder holds files of two games.
+          case " ${PACKER_ARGS:-} " in
+            *" --title-id "*) ;;
+            *) EXTRA_ARGS+=(--title-id "$DM_GAME") ;;
+          esac
+          echo "packer arguments: ${EXTRA_ARGS[*]}"
 
           # One packer run. Without --allow-other-metal first; retry with it only
           # when the Metal compiler check is what stopped the run.
