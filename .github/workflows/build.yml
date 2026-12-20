@@ -40,7 +40,12 @@ on:
           - "true"
           - "false"
       patch_gl_bc:
-        description: "แพตช์โค้ดเท็กซ์เจอร์ GL ให้ GPU ที่ไม่มี BC (A15 และรุ่นเก่ากว่า) ถอดรหัส BC1-BC5 ด้วย CPU"
+        description: "แพตช์โค้ดเท็กซ์เจอร์ GL ให้ GPU ที่ไม่มี BC (A15, A16 และรุ่นเก่ากว่า) ถอดรหัส BC ทุกรูปแบบ (BC1-BC7, BC4/BC5 แบบ signed, BC6H) ด้วย CPU โดยใช้ตัวถอดรหัสของรีโปเอง"
+        required: true
+        type: boolean
+        default: true
+      bc_decode_all:
+        description: "ฝังค่า DM_NO_BC_ASTC=0 และ DM_GL_BC_CPU=1 ในแอป = ถอดรหัสเท็กซ์เจอร์ BC ทุกรูปแบบเป็นภาพดิบทั้งทางเกมหลัก (NVN) และ GL ภาพครบกว่า ASTC แต่ใช้หน่วยความจำมากขึ้น ถ้าเกมเด้งให้ปิด"
         required: true
         type: boolean
         default: true
@@ -490,6 +495,7 @@ jobs:
           SKIP_GLSLC: ${{ inputs.skip_glslc_capture }}
           THAI_MENU: ${{ inputs.thai_menu }}
           PATCH_GL: ${{ inputs.patch_gl_bc }}
+          BC_ALL: ${{ inputs.bc_decode_all }}
           WORKSPACE: ${{ github.workspace }}
           J: "2"
         shell: bash
@@ -503,113 +509,24 @@ jobs:
           GLPATCH="$RUNNER_TEMP/glpatch"
           mkdir -p "$D" "$GLPATCH"
 
-          # Files of the GL texture patch (kept in this workflow; applied only before run 2)
-          cat > "$GLPATCH/nobc_core.h" <<'NOBC_CORE_EOF'
-          /* CPU decoders for BC1/BC2/BC3/BC4/BC5 (unsigned). Self contained. */
-          static inline void nobc_c565(uint16_t c, uint8_t *o) {
-              unsigned r = (c >> 11) & 31, g = (c >> 5) & 63, b = c & 31;
-              o[0] = (uint8_t)((r << 3) | (r >> 2));
-              o[1] = (uint8_t)((g << 2) | (g >> 4));
-              o[2] = (uint8_t)((b << 3) | (b >> 2));
-          }
-          /* colour block -> 16 RGBA texels; four_color forces the 4-colour mode (BC2/BC3) */
-          static void nobc_color_block(const uint8_t *b, uint8_t out[16][4], int four_color) {
-              uint16_t c0 = (uint16_t)(b[0] | (b[1] << 8)), c1 = (uint16_t)(b[2] | (b[3] << 8));
-              uint32_t bits = (uint32_t)b[4] | ((uint32_t)b[5] << 8) | ((uint32_t)b[6] << 16) | ((uint32_t)b[7] << 24);
-              uint8_t col[4][4];
-              nobc_c565(c0, col[0]); nobc_c565(c1, col[1]);
-              col[0][3] = col[1][3] = 255;
-              if (c0 > c1 || four_color) {
-                  for (int i = 0; i < 3; i++) {
-                      col[2][i] = (uint8_t)((2 * col[0][i] + col[1][i]) / 3);
-                      col[3][i] = (uint8_t)((col[0][i] + 2 * col[1][i]) / 3);
-                  }
-                  col[2][3] = col[3][3] = 255;
-              } else {
-                  for (int i = 0; i < 3; i++) {
-                      col[2][i] = (uint8_t)((col[0][i] + col[1][i]) / 2);
-                      col[3][i] = 0;
-                  }
-                  col[2][3] = 255; col[3][3] = 0;
-              }
-              for (int i = 0; i < 16; i++) {
-                  const uint8_t *s = col[(bits >> (2 * i)) & 3];
-                  out[i][0] = s[0]; out[i][1] = s[1]; out[i][2] = s[2]; out[i][3] = s[3];
-              }
-          }
-          /* 8-byte single channel block (BC3 alpha, BC4, BC5 channel) -> 16 bytes */
-          static void nobc_chan_block(const uint8_t *b, uint8_t out[16]) {
-              uint8_t a0 = b[0], a1 = b[1], pal[8];
-              uint64_t bits = 0;
-              for (int i = 0; i < 6; i++) bits |= (uint64_t)b[2 + i] << (8 * i);
-              pal[0] = a0; pal[1] = a1;
-              if (a0 > a1) {
-                  for (int i = 1; i <= 6; i++) pal[1 + i] = (uint8_t)(((7 - i) * a0 + i * a1) / 7);
-              } else {
-                  for (int i = 1; i <= 4; i++) pal[1 + i] = (uint8_t)(((5 - i) * a0 + i * a1) / 5);
-                  pal[6] = 0; pal[7] = 255;
-              }
-              for (int i = 0; i < 16; i++) out[i] = pal[(bits >> (3 * i)) & 7];
-          }
-          /* kind: 1 = BC1, 2 = BC2, 3 = BC3, 4 = BC4 (R8), 5 = BC5 (RG8).
-             Decodes a w x h region of blocks (pitch = bytes per block row) into tightly packed texels.
-             Texel size: 4, 4, 4, 1, 2. Returns 0 on success, -1 if the kind is not handled. */
-          static int nobc_decode_kind(int kind, const uint8_t *src, size_t pitch, uint32_t w, uint32_t h, uint8_t *dst) {
-              int bpp = (kind <= 3) ? 4 : (kind == 4 ? 1 : 2);
-              int bsz = (kind == 1 || kind == 4) ? 8 : 16;
-              uint32_t bw = (w + 3) / 4, bh = (h + 3) / 4;
-              if (kind < 1 || kind > 5) return -1;
-              for (uint32_t by = 0; by < bh; by++) {
-                  for (uint32_t bx = 0; bx < bw; bx++) {
-                      const uint8_t *b = src + (size_t)by * pitch + (size_t)bx * bsz;
-                      uint8_t px[16][4];
-                      uint8_t ch0[16], ch1[16];
-                      if (kind == 1) nobc_color_block(b, px, 0);
-                      else if (kind == 2) {
-                          nobc_color_block(b + 8, px, 1);
-                          for (int i = 0; i < 16; i++) {
-                              unsigned n = (b[i >> 1] >> ((i & 1) * 4)) & 15;
-                              px[i][3] = (uint8_t)(n * 17);
-                          }
-                      } else if (kind == 3) {
-                          nobc_color_block(b + 8, px, 1);
-                          nobc_chan_block(b, ch0);
-                          for (int i = 0; i < 16; i++) px[i][3] = ch0[i];
-                      } else if (kind == 4) {
-                          nobc_chan_block(b, ch0);
-                      } else {
-                          nobc_chan_block(b, ch0);
-                          nobc_chan_block(b + 8, ch1);
-                      }
-                      for (int j = 0; j < 4; j++) {
-                          uint32_t y = by * 4 + (uint32_t)j;
-                          if (y >= h) break;
-                          for (int i = 0; i < 4; i++) {
-                              uint32_t x = bx * 4 + (uint32_t)i;
-                              if (x >= w) break;
-                              uint8_t *d = dst + ((size_t)y * w + x) * bpp;
-                              int k = j * 4 + i;
-                              if (kind <= 3) { d[0] = px[k][0]; d[1] = px[k][1]; d[2] = px[k][2]; d[3] = px[k][3]; }
-                              else if (kind == 4) d[0] = ch0[k];
-                              else { d[0] = ch0[k]; d[1] = ch1[k]; }
-                          }
-                      }
-                  }
-              }
-              return 0;
-          }
-          NOBC_CORE_EOF
-
+          # The GL texture patch (kept in this workflow; applied before the packer runs)
           cat > "$GLPATCH/apply_gl_nobc.py" <<'NOBC_PATCH_PY_EOF'
-          import re, sys
+          # GPUs without BC textures (A15 / A16 and older): every BC format the GL layer is given is decoded on the CPU and the texture is made uncompressed.
+          # Uses the repository's own decoder (dm/gfx/tex/nvn_bcdec.c: BC1-BC5 and signed BC4/BC5, BC6H signed/unsigned, BC7), so no format is left empty.
+          import sys
           from pathlib import Path
 
           path = Path(sys.argv[1] if len(sys.argv) > 1 else "dm/gfx/gl/hle_gl.m")
           src = path.read_text(encoding="utf-8")
           if "nobc_gl(void)" in src:
               print("already patched"); sys.exit(0)
+          if not (path.parent.parent / "tex" / "nvn_bcdec.h").is_file():
+              print("this source has no dm/gfx/tex/nvn_bcdec.h: NOT patched"); sys.exit(3)
 
-          HELPERS = r'''// ---- GPUs without BC textures (A15 and older): BC1-BC5 are decoded on the CPU and the texture is made uncompressed ----
+          INCLUDE_ANCHOR = '#include "gl_aliases.h"\n'
+          INCLUDE = INCLUDE_ANCHOR + '#include "../tex/nvn_bcdec.h"   // no BC: every BC format decoded on the CPU\n'
+
+          HELPERS = r'''// ---- GPUs without BC textures (A15 / A16 and older): every BC format is decoded on the CPU and the texture is made uncompressed ----
           static int nobc_gl(void) {
               static int v = -1;
               if (v < 0) {
@@ -618,46 +535,37 @@ jobs:
               }
               return v;
           }
-          // 1..5: BC1..BC5 (decoded); 9: other BC formats (texture made uncompressed and left empty); 0: not a BC format
-          static int nobc_kind(MTLPixelFormat pf) {
+          // the NVN format code (what nvn_bcdec.h takes) of a Metal BC pixel format; 0 when it is not a BC format
+          static uint32_t nobc_code(MTLPixelFormat pf) {
               switch (pf) {
-              case MTLPixelFormatBC1_RGBA: case MTLPixelFormatBC1_RGBA_sRGB: return 1;
-              case MTLPixelFormatBC2_RGBA: case MTLPixelFormatBC2_RGBA_sRGB: return 2;
-              case MTLPixelFormatBC3_RGBA: case MTLPixelFormatBC3_RGBA_sRGB: return 3;
-              case MTLPixelFormatBC4_RUnorm: return 4;
-              case MTLPixelFormatBC5_RGUnorm: return 5;
-              case MTLPixelFormatBC4_RSnorm: case MTLPixelFormatBC5_RGSnorm:
-              case MTLPixelFormatBC6H_RGBFloat: case MTLPixelFormatBC6H_RGBUfloat:
-              case MTLPixelFormatBC7_RGBAUnorm: case MTLPixelFormatBC7_RGBAUnorm_sRGB: return 9;
+              case MTLPixelFormatBC1_RGBA: return 0x42;      case MTLPixelFormatBC1_RGBA_sRGB: return 0x46;
+              case MTLPixelFormatBC2_RGBA: return 0x43;      case MTLPixelFormatBC2_RGBA_sRGB: return 0x47;
+              case MTLPixelFormatBC3_RGBA: return 0x44;      case MTLPixelFormatBC3_RGBA_sRGB: return 0x48;
+              case MTLPixelFormatBC4_RUnorm: return 0x49;    case MTLPixelFormatBC4_RSnorm: return 0x4a;
+              case MTLPixelFormatBC5_RGUnorm: return 0x4b;   case MTLPixelFormatBC5_RGSnorm: return 0x4c;
+              case MTLPixelFormatBC7_RGBAUnorm: return 0x4d; case MTLPixelFormatBC7_RGBAUnorm_sRGB: return 0x4e;
+              case MTLPixelFormatBC6H_RGBFloat: return 0x4f; case MTLPixelFormatBC6H_RGBUfloat: return 0x50;
               default: return 0;
               }
           }
           static MTLPixelFormat nobc_pf(MTLPixelFormat pf) {
-              switch (pf) {
-              case MTLPixelFormatBC1_RGBA: case MTLPixelFormatBC2_RGBA: case MTLPixelFormatBC3_RGBA: case MTLPixelFormatBC7_RGBAUnorm: return MTLPixelFormatRGBA8Unorm;
-              case MTLPixelFormatBC1_RGBA_sRGB: case MTLPixelFormatBC2_RGBA_sRGB: case MTLPixelFormatBC3_RGBA_sRGB: case MTLPixelFormatBC7_RGBAUnorm_sRGB: return MTLPixelFormatRGBA8Unorm_sRGB;
-              case MTLPixelFormatBC4_RUnorm: return MTLPixelFormatR8Unorm;
-              case MTLPixelFormatBC4_RSnorm: return MTLPixelFormatR8Snorm;
-              case MTLPixelFormatBC5_RGUnorm: return MTLPixelFormatRG8Unorm;
-              case MTLPixelFormatBC5_RGSnorm: return MTLPixelFormatRG8Snorm;
-              case MTLPixelFormatBC6H_RGBFloat: case MTLPixelFormatBC6H_RGBUfloat: return MTLPixelFormatRGBA16Float;
-              default: return pf;
-              }
+              uint32_t upf; int bpp; uint32_t c = nobc_code(pf);
+              return c && nvn_bc_unpacked(c, &upf, &bpp) ? (MTLPixelFormat)upf : pf;
           }
-          static int nobc_tex(const tex_t *t) { return t->fmt >= 0 && nobc_gl() && nobc_kind(g_fmt[t->fmt].pf) != 0; }
-          ''' + Path(__file__).with_name("nobc_core.h").read_text() + "\n"
+          static int nobc_tex(const tex_t *t) { return t->fmt >= 0 && nobc_gl() && nobc_code(g_fmt[t->fmt].pf) != 0; }
+          '''
 
           WRAPPER = r'''static void tex_write_raw(tex_t *t, int face, int lv, uint32_t x, uint32_t y, uint32_t z, uint32_t w, uint32_t h, const void *data, size_t pitch);
           // A texture made uncompressed because the GPU has no BC: the BC blocks given are decoded here first
           static void tex_write(tex_t *t, int face, int lv, uint32_t x, uint32_t y, uint32_t z, uint32_t w, uint32_t h, const void *data, size_t pitch) {
               if (!nobc_tex(t)) { tex_write_raw(t, face, lv, x, y, z, w, h, data, pitch); return; }
-              int kind = nobc_kind(g_fmt[t->fmt].pf);
-              if (kind > 5 || !data || !w || !h) return;
-              int bpp = kind <= 3 ? 4 : kind == 4 ? 1 : 2;
-              uint8_t *tmp = (uint8_t *)calloc((size_t)w * h, (size_t)bpp);
+              uint32_t code = nobc_code(g_fmt[t->fmt].pf), upf; int bpp;
+              if (!data || !w || !h || !nvn_bc_unpacked(code, &upf, &bpp)) return;
+              size_t dp = (size_t)w * (size_t)bpp;
+              uint8_t *tmp = (uint8_t *)calloc((size_t)h, dp);
               if (!tmp) return;
-              nobc_decode_kind(kind, (const uint8_t *)data, pitch, w, h, tmp);
-              tex_write_raw(t, face, lv, x, y, z, w, h, tmp, (size_t)w * (size_t)bpp);
+              nvn_bc_decode(code, (const uint8_t *)data, pitch, w, h, tmp, dp);
+              tex_write_raw(t, face, lv, x, y, z, w, h, tmp, dp);
               free(tmp);
           }
           static void tex_write_raw(tex_t *t, int face, int lv, uint32_t x, uint32_t y, uint32_t z, uint32_t w, uint32_t h, const void *data, size_t pitch) {
@@ -671,6 +579,7 @@ jobs:
                   print(f"PATCH ANCHOR PROBLEM ({label}): found {n} times"); sys.exit(2)
               return text.replace(old, new)
 
+          src = rep(src, INCLUDE_ANCHOR, INCLUDE, "include")
           src = rep(src, "// Make the Metal texture from the levels given so far:", HELPERS + "// Make the Metal texture from the levels given so far:", "helpers")
           src = rep(src, "td.pixelFormat = m->pf; td.width = t->w;", "td.pixelFormat = nobc_gl() ? nobc_pf(m->pf) : m->pf; td.width = t->w;", "pixelFormat")
           old_hdr = ("static void tex_write(tex_t *t, int face, int lv, uint32_t x, uint32_t y, uint32_t z, uint32_t w, uint32_t h, const void *data, size_t pitch) {\n"
@@ -685,6 +594,13 @@ jobs:
           DM_PROF_TEX_BC_CPU=1
           DM_SHOW_FPS=1
           EOF
+
+          if [[ "${BC_ALL:-true}" == "true" ]]; then
+            cat <<'EOF' >> "$ENVF"
+          DM_NO_BC_ASTC=0
+          DM_GL_BC_CPU=1
+          EOF
+          fi
 
           if [[ "${LOW_MEMORY_MODE:-false}" == "true" ]]; then
             cat <<'EOF' >> "$ENVF"
