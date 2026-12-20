@@ -12,9 +12,10 @@ on:
           - "iPhone 15 หรือรุ่นเก่ากว่า (BC fallback)"
           - "iPhone 15 Pro/Pro Max หรือใหม่กว่า (มาตรฐาน)"
       profile_id:
-        description: "Title ID ของเกมที่จะ build (ตัวอักษร hex 16 ตัว เขียนอยู่ในชื่อไฟล์ .nsp เช่น 01003F800CF5C000)"
-        required: true
+        description: "Title ID ของเกม (hex 16 ตัว เช่น 01003F800CF5C000) เว้นว่าง = ตรวจจับเองจากไฟล์เกม ใส่เฉพาะเมื่อตรวจจับไม่ได้หรืออยากบังคับค่า"
+        required: false
         type: string
+        default: ""
       game_url:
         description: "ลิงก์ Google Drive ของเกม (ไม่บังคับ) เว้นว่าง = ใช้ secret Game_URL ลิงก์ที่พิมพ์ที่นี่จะเห็นในหน้ารัน ควรใช้ repo แบบ private"
         required: false
@@ -88,17 +89,20 @@ jobs:
     timeout-minutes: 360
 
     steps:
-      - name: Check the title ID
+      - name: Check the title ID (empty = detected from the game files later)
         env:
           PROFILE_ID: ${{ inputs.profile_id }}
         shell: bash
         run: |
           set -euo pipefail
-          if [[ ! "$PROFILE_ID" =~ ^[0-9A-Fa-f]{16}$ ]]; then
-            echo "::error::profile_id must be the game's 16 hex character title ID."
+          if [[ -z "$PROFILE_ID" ]]; then
+            echo "No title ID typed: it will be detected from the game files."
+          elif [[ ! "$PROFILE_ID" =~ ^[0-9A-Fa-f]{16}$ ]]; then
+            echo "::error::profile_id must be empty or the game's 16 hex character title ID."
             exit 1
+          else
+            echo "title ID typed: $PROFILE_ID"
           fi
-          echo "title ID: $PROFILE_ID"
 
       - name: Checkout BC fallback version
         if: inputs.device == 'iPhone 15 หรือรุ่นเก่ากว่า (BC fallback)'
@@ -417,10 +421,68 @@ jobs:
           df -h "$RUNNER_TEMP" || true
           ls -la "$GAME_DIR"
 
+      - name: Find the title ID from the game files
+        env:
+          INPUT_ID: ${{ inputs.profile_id }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python - "$RUNNER_TEMP/GameFiles" "${INPUT_ID:-}" <<'PY'
+          import os, re, sys
+          from pathlib import Path
+
+          game_dir = Path(sys.argv[1])
+          typed = sys.argv[2].strip().upper()
+          HEX16 = re.compile(r"^[0-9A-F]{16}$")
+
+          def finish(tid, how):
+              print(f"title ID: {tid} ({how})")
+              with open(os.environ["GITHUB_ENV"], "a") as f:
+                  f.write(f"TITLE_ID={tid}\n")
+              sys.exit(0)
+
+          def base_of(tid):
+              # base games end in 000, updates in 800 (their base is the same ID with 000)
+              if tid.endswith("800"):
+                  return tid[:-3] + "000"
+              return tid
+
+          found = []
+          for p in sorted(game_dir.iterdir(), key=lambda x: x.stat().st_size, reverse=True):
+              if not p.is_file() or p.suffix.lower() not in (".nsp", ".xci", ".nsz", ".xcz"):
+                  continue
+              with p.open("rb") as f:
+                  head = f.read(4 * 1024 * 1024)
+              # The package header lists its files; a ticket is named by its rights ID, whose first 16 hex digits are the title ID.
+              ids = [m.group(1)[:16].decode().upper() for m in re.finditer(rb"([0-9A-Fa-f]{32})\.tik", head)]
+              ids += [m.group(1).decode().upper() for m in re.finditer(r"\[([0-9A-Fa-f]{16})\]".encode(), p.name.encode())]
+              ids = [i for i in ids if HEX16.match(i) and i.startswith("01")]
+              print(f"{p.name}: {p.stat().st_size:,} bytes, IDs seen: {sorted(set(ids)) or 'none'}")
+              if ids:
+                  found.append((p.name, [base_of(i) for i in ids]))
+
+          detected = ""
+          for name, ids in found:   # the largest package first: the base game
+              cands = [i for i in ids if i.endswith("000")] or ids
+              detected = cands[0]
+              break
+
+          if typed:
+              if not HEX16.match(typed):
+                  print("::error::profile_id must be empty or 16 hex digits."); sys.exit(1)
+              if detected and detected != typed:
+                  print(f"::warning::The files say {detected} but {typed} was typed: using what was typed.")
+              finish(typed, "typed")
+          if not detected:
+              print("::error::The title ID could not be read from the game files. Type it in profile_id (it is in the .nsp file name, 16 hex digits).")
+              sys.exit(1)
+          finish(detected, "detected from the game files")
+          PY
+
       - name: Build unsigned IPA (separate RomFS, GL shaders, BC patch for GL)
         timeout-minutes: 120
         env:
-          DM_GAME: ${{ inputs.profile_id }}
+          DM_GAME: ${{ env.TITLE_ID }}
           DM_COPY_ROMFS: "NO"
           LOW_MEMORY_MODE: ${{ inputs.low_memory_mode }}
           EXTRA_ENV: ${{ inputs.extra_env }}
