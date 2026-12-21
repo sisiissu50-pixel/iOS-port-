@@ -167,6 +167,41 @@ jobs:
           fi
           xcodebuild -version
 
+      # NEW: the packer needs at least 31 GB free. Delete what the build does not use.
+      - name: Free disk space
+        shell: bash
+        run: |
+          set +e
+          echo "=== disk before ==="
+          df -h / "$RUNNER_TEMP"
+          CUR="$(xcode-select -p | sed 's|/Contents/Developer||')"
+          CUR_REAL="$(python3 -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "$CUR")"
+          echo "keeping Xcode: $CUR (real path: $CUR_REAL)"
+          # Other Xcode versions. Compare real paths, because some names are links to the same app.
+          for x in /Applications/Xcode*.app; do
+            [[ -e "$x" ]] || continue
+            XR="$(python3 -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "$x")"
+            if [[ "$XR" != "$CUR_REAL" ]]; then
+              echo "removing $x -> $XR"
+              [[ -L "$x" ]] && sudo rm -f "$x"
+              sudo rm -rf "$XR"
+            fi
+          done
+          # Simulators and their runtimes (not needed to build an IPA)
+          xcrun simctl delete all 2>/dev/null
+          sudo rm -rf /Library/Developer/CoreSimulator
+          sudo rm -rf "$HOME/Library/Developer/CoreSimulator"
+          sudo rm -rf "$HOME/Library/Developer/Xcode/DerivedData"
+          sudo rm -rf "$HOME/Library/Developer/Xcode/iOS DeviceSupport"
+          # Android, caches and other pre-installed toolchains
+          sudo rm -rf "$HOME/Library/Android" /Users/runner/Library/Android
+          sudo rm -rf "$HOME/Library/Caches"
+          sudo rm -rf /Users/runner/hostedtoolcache
+          sudo rm -rf /Users/runner/.dotnet/sdk-manifests 2>/dev/null
+          echo "=== disk after ==="
+          df -h / "$RUNNER_TEMP"
+          exit 0
+
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
@@ -518,6 +553,9 @@ jobs:
           GLPATCH="$RUNNER_TEMP/glpatch"
           mkdir -p "$D" "$GLPATCH"
 
+          echo "=== free disk right before the packer ==="
+          df -h "$RUNNER_TEMP" | tee "$D/disk_before_packer.txt"
+
           # The GL texture patch (kept in this workflow; applied before the packer runs)
           cat > "$GLPATCH/apply_gl_nobc.py" <<'NOBC_PATCH_PY_EOF'
           # GPUs without BC textures (A15 / A16 and older): every BC format the GL layer is given is decoded on the CPU and the texture is made uncompressed.
@@ -792,6 +830,11 @@ jobs:
 
           echo "=== pass 1: extract the game ==="
           if ! run_packer "$OUTPUT"; then
+            # Say plainly when the disk is what stopped the packer.
+            if grep -qiE "GB free on the volume|No space left on device" "$RUNNER_TEMP/packer_try.log"; then
+              echo "::error::Not enough free disk space on the runner (see the 'Free disk space' step and the df output above). Use a runner with a bigger disk, or free more space."
+              exit 1
+            fi
             if [[ "$CAP_COUNT" -eq 0 ]] || ! grep -q "run-time shaders" "$RUNNER_TEMP/packer_try.log"; then
               echo "::error::The packer stopped and there are no captured shaders to continue with. If it stopped on the shader capture, pass the packer's skip flag in packer_args (see build_help.txt)."
               exit 1
